@@ -784,4 +784,9 @@ BabyI18n.load("en",{"이유식":"Solids",
 "확대":"Zoom in",
 "그래프를 옆으로 밀면 앞뒤로, 두 손가락으로 벌리면 확대돼요.":"Swipe the chart sideways to move, pinch with two fingers to zoom.",
 "그래프를 옆으로 밀면 앞뒤로, 두 손가락으로 벌리면 확대, 꾹 누르면 그때 수치가 보여요.":"Swipe the chart sideways to move, pinch to zoom, and press and hold to see the reading.",
-"ml · #일 평균":"ml · #-day avg"});
+"ml · #일 평균":"ml · #-day avg",
+"동기화 중…":"Syncing…",
+"지금 동기화":"Sync now",
+"동기화했어요":"Synced",
+"동기화할 수 없어요":"Could not sync",
+"서버 응답이 늦어요. 연결을 확인하고 다시 시도해 주세요":"The server is taking too long. Check your connection and try again"});

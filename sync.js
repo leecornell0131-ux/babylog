@@ -30,7 +30,7 @@ let st = { fid: null, cursor: 0, synced: {}, meta: null };
 try { Object.assign(st, JSON.parse(localStorage.getItem(LS) || '{}')); } catch (_) {}
 const persist = () => { try { localStorage.setItem(LS, JSON.stringify(st)); } catch (_) {} };
 
-let state = 'off', error = '', busy = false, unsubs = [];
+let state = 'off', error = '', busy = false, unsubs = [], manualSync = null;
 
 // ---------- 사용량 세기 (대략값) ----------
 // Firebase 콘솔은 전체 합계만 보여 줘서, 이 휴대폰이 쓴 Firestore 읽기·쓰기를 스스로 세어 알림 서버에 몇 시간에 한 번 보냄.
@@ -76,6 +76,7 @@ async function reportUsage() {
     try { localStorage.setItem(UL, JSON.stringify(use)); } catch (_) {}
   }
 }
+const pendingUploads = new Map();
 const inflight = {}; // 올리는 중인 기록 {id: 정렬JSON}
 const setState = (s, e = '') => { state = s; error = e; App.refresh(); };
 
@@ -86,6 +87,7 @@ const metaOf = S => canon(Object.fromEntries(META_KEYS.map(k => [k, S[k]])));
 
 function errText(e) {
   const c = (e && e.code) || '';
+  if (c === 'sync-timeout') return '서버 응답이 늦어요. 연결을 확인하고 다시 시도해 주세요';
   if (c.includes('resource-exhausted')) return '오늘 무료 사용량을 다 써서 동기화가 잠시 멈췄어요. 기록은 이 휴대폰에 저장돼요';
   if (c.includes('permission-denied')) return '이 가족에 접근할 수 없어요. 초대코드를 확인해 주세요';
   if (c.includes('unavailable') || c.includes('network')) return '인터넷 연결이 없어 동기화를 기다리는 중이에요';
@@ -124,9 +126,12 @@ if (typeof document !== 'undefined') {
   addEventListener('pagehide', flush);
 }
 async function push(S) {
-  if (!st.fid) return;
-  const me = await uid().catch(() => null); if (!me) return;
-  const fid = st.fid, writes = [], seen = new Set();
+  const fid = st.fid; if (!fid) return;
+  let me;
+  try { me = await uid(); }
+  catch (e) { if (st.fid === fid) setState('err', errText(e)); return e; }
+  if (st.fid !== fid) return;
+  const writes = [], seen = new Set();
   for (const ev of S.events) {
     seen.add(ev.id);
     const c = canon(ev);
@@ -151,21 +156,24 @@ async function push(S) {
       chunk.forEach(([id, c]) => { st.synced[id] = c; if (inflight[id] === c) delete inflight[id]; });
       if (withMeta) { st.meta = m; if (inflight.__meta === m) delete inflight.__meta; }
       persist(); if (state !== 'on') setState('on');
-      return true;
     }, e => {
       chunk.forEach(([id, c]) => { if (inflight[id] === c) delete inflight[id]; });
       if (withMeta && inflight.__meta === m) delete inflight.__meta;
-      setState('err', errText(e));
-      return false;
+      if (st.fid === fid) setState('err', errText(e));
+      return e;
     }));
   }
   // 여러 배치의 일부만 저장된 상태를 알리지 않음. 한 논리적 저장당 최대 한 번.
-  Promise.all(commits).then(results => {
-    if (st.fid !== fid || !results.every(Boolean)) return;
-    import('./push-server/web-notify.js').then(m => {
+  const uploaded = Promise.all(commits).then(results => {
+    pendingUploads.delete(uploaded);
+    const failed = results.find(Boolean);
+    if (failed) return failed;
+    if (st.fid === fid) import('./push-server/web-notify.js').then(m => {
       if (st.fid === fid) m.notifyFamily(fid, App.state);
     }).catch(() => {});
   });
+  pendingUploads.set(uploaded, fid);
+  return uploaded;
 }
 
 // ---------- 받기 ----------
@@ -176,21 +184,35 @@ function recoverWidget(fid, remote = false) {
     m.retryPending();
   }).catch(() => {});
 }
-function listen() {
+function listen(onServer, onError) {
   unsubs.forEach(f => f()); unsubs = [];
   const fid = st.fid; if (!fid) return;
   // 서버 시각이 조금 어긋나도 놓치지 않도록 5분 겹쳐서 받음 (같은 기록은 다시 받아도 무해)
   const since = F.Timestamp.fromMillis(Math.max(0, st.cursor - 5 * 60000));
   const q = F.query(F.collection(db, 'families', fid, 'events'), F.where('u', '>', since), F.orderBy('u'));
+  const options = onServer ? [{ includeMetadataChanges: true }] : [];
+  const failed = e => {
+    if (st.fid !== fid) return;
+    setState('err', errText(e));
+    onError?.(e);
+  };
   let firstEv = true, firstMeta = true;
-  unsubs.push(F.onSnapshot(q, snap => {
-    if (!snap.metadata.fromCache) {
+  let lastMetaUpdate;
+  unsubs.push(F.onSnapshot(q, ...options, snap => {
+    if (st.fid !== fid) return;
+    const fromServer = !snap.metadata.fromCache;
+    if (fromServer) {
       const n = snap.docChanges().filter(ch => !ch.doc.metadata.hasPendingWrites).length;
-      tally(firstEv ? Math.max(1, n) + 1 : n); firstEv = false;
+      if (firstEv || n) tally(firstEv ? Math.max(1, n) + 1 : n);
+      firstEv = false;
     }
     const changes = snap.docChanges().filter(ch => ch.type !== 'removed' && !ch.doc.metadata.hasPendingWrites);
     if (!changes.length) {
-      if (!snap.metadata.fromCache) { if (state !== 'on') setState('on'); recoverWidget(fid); }
+      if (fromServer) {
+        if (state !== 'on') setState('on');
+        recoverWidget(fid);
+        onServer?.('events');
+      }
       return;
     }
     let keep = false;
@@ -223,18 +245,93 @@ function listen() {
         idx.clear(); S.events.forEach((e, i) => idx.set(e.id, i));
       }
     }, 'sync');
-    persist(); if (keep) local(App.state); if (!snap.metadata.fromCache) setState('on');
-    // 같은 로그인 ID를 공유하는 다른 탭의 변경도 비교. 내용 동일한 자기 echo는 큐가 무시.
-    if (!snap.metadata.fromCache) recoverWidget(fid, true);
-  }, e => setState('err', errText(e))));
-  unsubs.push(F.onSnapshot(F.doc(db, 'families', fid), snap => {
-    if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) { tally(firstMeta ? 2 : 1); firstMeta = false; }
-    const d = snap.data(); if (!d || !d.meta || snap.metadata.hasPendingWrites) return;
+    persist(); if (keep) local(App.state);
+    if (fromServer) {
+      setState('on');
+      // 같은 로그인 ID를 공유하는 다른 탭의 변경도 비교. 내용 동일한 자기 echo는 큐가 무시.
+      recoverWidget(fid, true);
+      onServer?.('events');
+    }
+  }, failed));
+  unsubs.push(F.onSnapshot(F.doc(db, 'families', fid), ...options, snap => {
+    if (st.fid !== fid) return;
+    const d = snap.data();
+    if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
+      const changedAt = d?.mu?.toMillis?.();
+      if (firstMeta || !onServer || changedAt !== lastMetaUpdate) tally(firstMeta ? 2 : 1);
+      firstMeta = false;
+      lastMetaUpdate = changedAt;
+      onServer?.('family');
+    }
+    if (!d || !d.meta || snap.metadata.hasPendingWrites) return;
     const m = canon(d.meta); if (m === st.meta) return;
     st.meta = m; persist();
     App.applyRemote(S => { for (const k of META_KEYS) if (d.meta[k] !== undefined) S[k] = d.meta[k]; }, 'sync');
     if (!snap.metadata.fromCache) recoverWidget(fid, true);
-  }, e => setState('err', errText(e))));
+  }, failed));
+}
+
+function waitForServer() {
+  return new Promise((resolve, reject) => {
+    const ready = new Set();
+    listen(part => {
+      ready.add(part);
+      if (ready.size === 2) resolve();
+    }, reject);
+  });
+}
+
+async function syncNow() {
+  const fid = st.fid;
+  if (!fid || App.state.sample || busy || manualSync) return false;
+  const attempt = {};
+  manualSync = attempt;
+  const active = () => manualSync === attempt && st.fid === fid;
+  App.refresh();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject({ code: 'sync-timeout' }), 12000);
+  });
+  const synchronize = async () => {
+    const me = await uid();
+    if (!active()) return;
+    const family = F.doc(db, 'families', fid);
+    try {
+      await F.getDocFromServer(family);
+      tally(2);
+    } catch (e) {
+      if (!active() || !e.code?.includes('permission-denied')) throw e;
+      // 사용자가 저장된 가족 코드로 재시도를 눌렀을 때 현재 로그인만 다시 등록한다.
+      try {
+        await F.setDoc(F.doc(db, 'families', fid, 'members', me), { joinedAt: F.serverTimestamp() });
+        tally(1, 1);
+      } catch (joinError) {
+        if (!active() || !joinError.code?.includes('permission-denied')) throw joinError;
+        // 이미 참여한 기기의 등록 쓰기는 규칙에서 거절한다. 실제 읽기 권한을 다시 확인한다.
+        await F.getDocFromServer(family);
+        tally(2);
+      }
+    }
+    if (!active()) return;
+    const pending = [...pendingUploads].filter(([, family]) => family === fid).map(([upload]) => upload);
+    const failure = (await Promise.all([...pending, push(App.state)])).find(Boolean);
+    if (failure) throw failure;
+    if (active()) await waitForServer();
+  };
+  try {
+    await Promise.race([synchronize(), deadline]);
+    if (!active()) return false;
+    state = 'on';
+    error = '';
+    return true;
+  } catch (e) {
+    if (active()) { state = 'err'; error = errText(e); }
+    return false;
+  } finally {
+    clearTimeout(timer);
+    manualSync = null;
+    App.refresh();
+  }
 }
 
 async function begin(fid) {
@@ -244,7 +341,8 @@ async function begin(fid) {
 }
 
 window.BabySync = {
-  status: () => ({ fid: st.fid, state, error, busy }),
+  status: () => ({ fid: st.fid, state, error, busy, refreshing: !!manualSync }),
+  syncNow,
   usage: () => ({ day: use.day, reads: use.reads, writes: use.writes, prev: use.prev, sentAt: use.sentAt }),
   local,
   flush,
@@ -283,6 +381,7 @@ window.BabySync = {
     busy = false; App.refresh();
   },
   async leave() {
+    if (manualSync) return;
     const fid = st.fid; unsubs.forEach(f => f()); unsubs = [];
     st = { fid: null, cursor: 0, synced: {}, meta: null }; persist(); state = 'off';
     try { const me = await uid(); await F.deleteDoc(F.doc(db, 'families', fid, 'members', me)); } catch (_) {}

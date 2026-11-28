@@ -6,29 +6,39 @@ const source = await readFile(new URL('../sync.js', import.meta.url), 'utf8');
 const canonical = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x)
   ? Object.fromEntries(Object.keys(x).sort().map(k => [k, x[k]])) : x);
 const tick = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
-async function fixture(shared = true) {
+async function fixture(shared = true, hasAccess = true) {
   const S = { baby: { name: '아기' }, items: {}, gaps: {}, events: [{ id: 'old', type: 'sleep', start: 1, end: null }] };
   const meta = canonical({ baby: S.baby, items: S.items, gaps: S.gaps });
   const saved = shared ? { fid: 'AAAAAAAAAA', cursor: 1000000, synced: { old: canonical(S.events[0]) }, meta } : {};
   const values = new Map([['babylog-sync-v1', JSON.stringify(saved)]]), timers = new Map();
-  const snapshots = [], commits = [], notifications = [], observations = [];
+  const snapshots = [], commits = [], notifications = [], observations = [], joins = [];
   const app = { state: S, refresh() {}, applyRemote: f => f(S), toast() {} };
   const F = { Timestamp: { fromMillis: n => n }, serverTimestamp: () => 'SERVER',
     collection: (...args) => args.slice(1).join('/'), doc: (...args) => args.slice(1).join('/'),
     where: (...args) => args, orderBy: v => v, query: (...args) => args,
-    onSnapshot(target, cb) { snapshots.push({ target, cb }); return () => {}; },
+    onSnapshot(target, ...args) {
+      const [cb, error] = args.slice(-2);
+      snapshots.push({ target, cb, error, options: args.length === 3 ? args[0] : {} });
+      return () => {};
+    },
+    async getDocFromServer() { if (!hasAccess) throw { code: 'permission-denied' }; },
+    async setDoc(target, data) { joins.push({ target, data }); hasAccess = true; },
     writeBatch() { const writes = []; return { set: (ref, data) => writes.push({ ref, data }), update: (ref, data) => writes.push({ ref, data }),
       commit() { return new Promise((resolve, reject) => commits.push({ writes, resolve, reject })); } }; },
   };
   const context = { window: { BabyApp: app }, localStorage: { getItem: k => values.get(k), setItem: (k, v) => values.set(k, v) },
     A: {}, F, db: {}, auth: { currentUser: { uid: 'me' } }, crypto: globalThis.crypto,
-    setTimeout(f) { const id = {}; timers.set(id, f); return id; }, clearTimeout: id => timers.delete(id),
+    setTimeout(f, delay) { const id = { delay }; timers.set(id, f); return id; }, clearTimeout: id => timers.delete(id),
     notifyModule: { notifyFamily: (...v) => notifications.push(v), observeFamily: (...v) => observations.push(v), retryPending() {} },
   };
   vm.runInNewContext(source.slice(source.indexOf("const LS = 'babylog-sync-v1'"))
     .replaceAll("import('./push-server/web-notify.js')", 'Promise.resolve(notifyModule)'), context);
   await tick();
-  return { S, app, snapshots, commits, notifications, observations, usage: () => context.window.BabySync.usage(),
+  return { S, app, snapshots, commits, notifications, observations, joins,
+    syncNow: () => context.window.BabySync.syncNow(),
+    status: () => context.window.BabySync.status(),
+    expireRefresh() { for (const [id, f] of timers) if (id.delay === 12000) { timers.delete(id); f(); } },
+    usage: () => context.window.BabySync.usage(),
     async save() { context.window.BabySync.local(S); for (const [id, f] of [...timers]) { timers.delete(id); f(); } await tick(); } };
 }
 test('401 changed records notify once only after both batches succeed', async () => {
@@ -111,4 +121,65 @@ test('an edited (not tapped) later wake time is still accepted', async () => {
   Object.assign(f.S.events[0], { end: 821, tap: 821 }); await f.save(); f.commits[0].resolve(); await f.save();
   remote(f, { end: 840 }); await f.save();
   assert.equal(f.S.events[0].end, 840);
+});
+
+
+const manualSnapshot = (fromCache, changes = []) => ({
+  metadata: { fromCache, hasPendingWrites: false }, docChanges: () => changes, data: () => ({}),
+});
+const syncServer = (f, changes = []) => {
+  const [events, family] = f.snapshots.slice(-2);
+  events.cb(manualSnapshot(false, changes));
+  family.cb(manualSnapshot(false));
+};
+
+test('manual sync waits for the server and uploads unsent records', async () => {
+  const f = await fixture();
+  f.S.events.push({ id: 'offline-feed', type: 'feed', start: 35, ml: 150 });
+  const refresh = f.syncNow(); await tick();
+  assert.equal(f.commits.length, 1);
+  assert.equal(f.commits[0].writes[0].data.id, 'offline-feed');
+  assert.equal(f.status().refreshing, true);
+  f.commits[0].resolve(); await tick();
+  const [events, family] = f.snapshots.slice(-2);
+  assert.equal(events.options.includeMetadataChanges, true);
+  events.cb(manualSnapshot(true));
+  family.cb(manualSnapshot(true));
+  await tick();
+  assert.equal(f.status().refreshing, true);
+  syncServer(f, [{ type: 'added', doc: { id: 'partner', metadata: { hasPendingWrites: false },
+    data: () => ({ id: 'partner', type: 'diaper', start: 30, by: 'them', u: { toMillis: () => 1000004 } }) } }]);
+  await tick();
+  assert.equal(await refresh, true);
+  assert.equal(f.S.events.length, 3);
+  assert.equal(f.commits.length, 1);
+  assert.equal(f.status().refreshing, false);
+  assert.equal(f.joins.length, 0);
+});
+
+test('manual sync restores only this device membership after permission is denied', async () => {
+  const f = await fixture(true, false);
+  f.S.events.push({ id: 'offline-feed', type: 'feed', start: 35, ml: 150 });
+  const refresh = f.syncNow(); await tick();
+  assert.equal(f.joins.length, 1);
+  assert.equal(f.joins[0].target, 'families/AAAAAAAAAA/members/me');
+  assert.equal(f.commits[0].writes[0].data.id, 'offline-feed');
+  f.commits[0].resolve(); await tick();
+  assert.equal(f.snapshots.length, 4);
+  syncServer(f);
+  assert.equal(await refresh, true);
+  assert.equal(f.status().state, 'on');
+  assert.equal(f.S.events.length, 2);
+});
+
+test('manual sync times out without losing records and can be retried', async () => {
+  const f = await fixture();
+  const refresh = f.syncNow(); await tick();
+  f.expireRefresh();
+  assert.equal(await refresh, false);
+  assert.equal(f.status().state, 'err');
+  assert.equal(f.S.events.length, 1);
+  const retry = f.syncNow(); await tick();
+  syncServer(f);
+  assert.equal(await retry, true);
 });
