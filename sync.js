@@ -26,11 +26,12 @@ const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 헷갈리는 0/O, 1/I 제�
 const App = window.BabyApp;
 
 // fid: 가족 코드, cursor: 마지막으로 받은 서버 시각(ms), synced: 서버와 같은 상태로 확인된 기록 {id: 정렬JSON}
-let st = { fid: null, cursor: 0, synced: {}, meta: null };
+let st = { fid: null, cursor: 0, synced: {}, meta: null, conflicts: {} };
 try { Object.assign(st, JSON.parse(localStorage.getItem(LS) || '{}')); } catch (_) {}
 const persist = () => { try { localStorage.setItem(LS, JSON.stringify(st)); } catch (_) {} };
 
-let state = 'off', error = '', busy = false, unsubs = [];
+st.conflicts ||= {};
+let state = 'off', error = '', busy = false, unsubs = [], listenerEpoch = 0, manualSync = null;
 
 // ---------- 사용량 세기 (대략값) ----------
 // Firebase 콘솔은 전체 합계만 보여 줘서, 이 휴대폰이 쓴 Firestore 읽기·쓰기를 스스로 세어 알림 서버에 몇 시간에 한 번 보냄.
@@ -76,8 +77,16 @@ async function reportUsage() {
     try { localStorage.setItem(UL, JSON.stringify(use)); } catch (_) {}
   }
 }
+const pendingUploads = new Map();
 const inflight = {}; // 올리는 중인 기록 {id: 정렬JSON}
 const setState = (s, e = '') => { state = s; error = e; App.refresh(); };
+const unsentCount = () => st.fid ? eventWrites(App.state, null, true).length : 0;
+function markSynced() {
+  if (unsentCount() || Object.keys(st.conflicts || {}).length) return false;
+  st.lastSync = Date.now();
+  persist();
+  return true;
+}
 
 const canon = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x))
   ? Object.keys(x).sort().reduce((o, key) => (o[key] = x[key], o), {}) : x);
@@ -86,6 +95,7 @@ const metaOf = S => canon(Object.fromEntries(META_KEYS.map(k => [k, S[k]])));
 
 function errText(e) {
   const c = (e && e.code) || '';
+  if (c === 'sync-timeout') return '서버 응답이 늦어요. 연결을 확인하고 다시 시도해 주세요';
   if (c.includes('resource-exhausted')) return '오늘 무료 사용량을 다 써서 동기화가 잠시 멈췄어요. 기록은 이 휴대폰에 저장돼요';
   if (c.includes('permission-denied')) return '이 가족에 접근할 수 없어요. 초대코드를 확인해 주세요';
   if (c.includes('unavailable') || c.includes('network')) return '인터넷 연결이 없어 동기화를 기다리는 중이에요';
@@ -109,6 +119,7 @@ let pushTimer = null, pushState = null; // 기다리는 올리기와 그때의 �
 function local(S) {
   if (testerNo() && !S.sample) { clearTimeout(useTimer); useTimer = setTimeout(reportUsage, 5000); }
   if (!st.fid || S.sample) return;
+  if (manualSync) { manualSync.changed = true; return; }
   clearTimeout(pushTimer); pushState = S;
   pushTimer = setTimeout(() => { pushTimer = null; push(S); }, 400);
 }
@@ -123,19 +134,29 @@ if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
   addEventListener('pagehide', flush);
 }
-async function push(S) {
-  if (!st.fid) return;
-  const me = await uid().catch(() => null); if (!me) return;
-  const fid = st.fid, writes = [], seen = new Set();
+function eventWrites(S, me, includeInflight = false) {
+  const writes = [], seen = new Set();
   for (const ev of S.events) {
     seen.add(ev.id);
+    if (st.conflicts?.[ev.id]) continue;
     const c = canon(ev);
-    if (st.synced[ev.id] !== c && inflight[ev.id] !== c) writes.push([ev.id, c, { ...ev, u: F.serverTimestamp(), del: false, by: me }]);
+    if (st.synced[ev.id] !== c && (includeInflight || inflight[ev.id] !== c)) writes.push([ev.id, c, { ...ev, u: F.serverTimestamp(), del: false, by: me }]);
   }
-  // 지운 기록은 del 표시로 남김 (상대 기기에서도 지우도록)
   for (const id of Object.keys(st.synced)) {
-    if (!seen.has(id) && st.synced[id] !== 'DEL' && inflight[id] !== 'DEL') writes.push([id, 'DEL', { id, u: F.serverTimestamp(), del: true, by: me }]);
+    if (!seen.has(id) && !st.conflicts?.[id] && st.synced[id] !== 'DEL' && (includeInflight || inflight[id] !== 'DEL')) {
+      writes.push([id, 'DEL', { id, u: F.serverTimestamp(), del: true, by: me }]);
+    }
   }
+  return writes;
+}
+
+async function push(S) {
+  const fid = st.fid; if (!fid || manualSync) return;
+  let me;
+  try { me = await uid(); }
+  catch (e) { if (st.fid === fid) setState('err', errText(e)); return e; }
+  if (st.fid !== fid || manualSync) return;
+  const writes = eventWrites(S, me);
   const m = metaOf(S), metaChanged = st.meta !== m && inflight.__meta !== m;
   if (!writes.length && !metaChanged) return;
   const commits = [];
@@ -150,22 +171,28 @@ async function push(S) {
       if (st.fid !== fid) return;
       chunk.forEach(([id, c]) => { st.synced[id] = c; if (inflight[id] === c) delete inflight[id]; });
       if (withMeta) { st.meta = m; if (inflight.__meta === m) delete inflight.__meta; }
-      persist(); if (state !== 'on') setState('on');
-      return true;
+      persist();
     }, e => {
       chunk.forEach(([id, c]) => { if (inflight[id] === c) delete inflight[id]; });
       if (withMeta && inflight.__meta === m) delete inflight.__meta;
-      setState('err', errText(e));
-      return false;
+      if (st.fid === fid) setState('err', errText(e));
+      return e;
     }));
   }
   // 여러 배치의 일부만 저장된 상태를 알리지 않음. 한 논리적 저장당 최대 한 번.
-  Promise.all(commits).then(results => {
-    if (st.fid !== fid || !results.every(Boolean)) return;
-    import('./push-server/web-notify.js').then(m => {
-      if (st.fid === fid) m.notifyFamily(fid, App.state);
-    }).catch(() => {});
+  const uploaded = Promise.all(commits).then(results => {
+    pendingUploads.delete(uploaded);
+    const failed = results.find(Boolean);
+    if (failed) return failed;
+    if (st.fid === fid) {
+      if (!manualSync) { markSynced(); setState('on'); }
+      import('./push-server/web-notify.js').then(m => {
+        if (st.fid === fid) m.notifyFamily(fid, App.state);
+      }).catch(() => {});
+    }
   });
+  pendingUploads.set(uploaded, fid);
+  return uploaded;
 }
 
 // ---------- 받기 ----------
@@ -176,75 +203,258 @@ function recoverWidget(fid, remote = false) {
     m.retryPending();
   }).catch(() => {});
 }
-function listen() {
-  unsubs.forEach(f => f()); unsubs = [];
-  const fid = st.fid; if (!fid) return;
-  // 서버 시각이 조금 어긋나도 놓치지 않도록 5분 겹쳐서 받음 (같은 기록은 다시 받아도 무해)
+function stopListening() {
+  listenerEpoch++;
+  unsubs.forEach(unsubscribe => unsubscribe());
+  unsubs = [];
+}
+
+function eventQuery(fid) {
+  // 마지막 서버 시각보다 5분 겹쳐 읽는다. 동일한 기록 ID는 한 번만 적용한다.
   const since = F.Timestamp.fromMillis(Math.max(0, st.cursor - 5 * 60000));
-  const q = F.query(F.collection(db, 'families', fid, 'events'), F.where('u', '>', since), F.orderBy('u'));
-  let firstEv = true, firstMeta = true;
-  unsubs.push(F.onSnapshot(q, snap => {
-    if (!snap.metadata.fromCache) {
-      const n = snap.docChanges().filter(ch => !ch.doc.metadata.hasPendingWrites).length;
-      tally(firstEv ? Math.max(1, n) + 1 : n); firstEv = false;
-    }
-    const changes = snap.docChanges().filter(ch => ch.type !== 'removed' && !ch.doc.metadata.hasPendingWrites);
-    if (!changes.length) {
-      if (!snap.metadata.fromCache) { if (state !== 'on') setState('on'); recoverWidget(fid); }
-      return;
-    }
-    let keep = false;
-    App.applyRemote(S => {
-      const idx = new Map(S.events.map((e, i) => [e.id, i]));
-      for (const ch of changes) {
-        const d = ch.doc.data(), id = ch.doc.id;
-        if (d.u) st.cursor = Math.max(st.cursor, d.u.toMillis());
-        if (d.del) {
-          if (idx.has(id)) S.events = S.events.filter(e => e.id !== id);
-          st.synced[id] = 'DEL';
-        } else {
-          const ev = strip(d), c = canon(ev);
-          const mine = auth.currentUser && d.by === auth.currentUser.uid;
-          const localC = idx.has(id) ? canon(S.events[idx.get(id)]) : null;
-          const prev = st.synced[id];
-          st.synced[id] = c;
-          // 같은 잠·수유를 두 휴대폰이 각자 '깼어요'·'끝'으로 끝낸 경우: 먼저 누른 시각이 맞음.
-          // 늦게 바뀌는 화면·위젯(아이폰 위젯은 15분쯤 늦음)을 보고 이미 끝난 잠에 또 '깼어요'를 누르면 더 늦은 시각이 오는데,
-          // 버튼은 진행 중일 때만 누를 수 있으니 이미 끝난 기록보다 늦은 버튼 시각은 버림 (기록 수정으로 바꾼 시각은 tap이 없어 그대로 받음)
-          const lo = idx.has(id) ? S.events[idx.get(id)] : null, same = lo && lo.start === ev.start && lo.end != null && ev.end != null;
-          if (same && ev.tap === ev.end && lo.end < ev.end) { keep = true; continue; }
-          const localTapLater = same && lo.tap === lo.end && ev.end < lo.end;
-          // 이 휴대폰에서 고친 뒤 아직 못 올린 기록이면 이 휴대폰 값을 지킴 (다음 올리기에서 반영).
-          // 예전엔 내가 올린 기록만 지켜서, 밤에 갤럭시가 절전으로 늦게 올리는 사이 다른 휴대폰이 같은 수면을 고치면
-          // 갤럭시에서 누른 '깼어요' 시각이 말없이 사라졌음. 이제는 마지막으로 고쳐서 올린 쪽으로 양쪽이 맞춰짐
-          if (!localTapLater && localC && localC !== c && localC !== prev && (mine || prev !== undefined)) { keep = true; continue; }
-          if (idx.has(id)) S.events[idx.get(id)] = ev; else S.events.push(ev);
-        }
-        idx.clear(); S.events.forEach((e, i) => idx.set(e.id, i));
+  return F.query(F.collection(db, 'families', fid, 'events'), F.where('u', '>', since), F.orderBy('u'));
+}
+
+function recordKey(data) {
+  return !data || data.del ? 'DEL' : canon(strip(data));
+}
+
+function applyEventDocs(docs, compare = false) {
+  if (!docs.length) return false;
+  let keep = false;
+  App.applyRemote(S => {
+    const records = new Map(S.events.map(ev => [ev.id, ev]));
+    for (const doc of docs) {
+      const data = doc.data(), id = doc.id;
+      if (!data) continue;
+      if (data.u) st.cursor = Math.max(st.cursor, data.u.toMillis());
+      const previous = st.synced[id], remote = recordKey(data), here = records.get(id);
+      const localValue = here ? canon(here) : 'DEL';
+      const ev = data.del ? null : strip(data);
+      const same = here && ev && here.start === ev.start && here.end != null && ev.end != null;
+      st.synced[id] = remote;
+      if (st.conflicts?.[id]) {
+        if (localValue === remote) delete st.conflicts[id];
+        continue;
       }
-    }, 'sync');
-    persist(); if (keep) local(App.state); if (!snap.metadata.fromCache) setState('on');
-    // 같은 로그인 ID를 공유하는 다른 탭의 변경도 비교. 내용 동일한 자기 echo는 큐가 무시.
-    if (!snap.metadata.fromCache) recoverWidget(fid, true);
-  }, e => setState('err', errText(e))));
+      if (same && ev.tap === ev.end && here.end < ev.end) { keep = true; continue; }
+      if (compare) {
+        const localChanged = previous === undefined ? !!here : localValue !== previous;
+        if (localChanged && localValue !== remote) {
+          if (previous !== remote) (st.conflicts ||= {})[id] = true;
+          continue;
+        }
+      }
+      if (!ev) { records.delete(id); continue; }
+      // 일상 자동 동기화는 먼저 눌린 '깼어요'·'끝' 시각과 미전송 수정값을 보존한다.
+      if (!compare) {
+        const localTapLater = same && here.tap === here.end && ev.end < here.end;
+        const mine = auth.currentUser && data.by === auth.currentUser.uid;
+        if (!localTapLater && here && localValue !== remote && localValue !== previous && (mine || previous !== undefined)) {
+          keep = true;
+          continue;
+        }
+      }
+      records.set(id, ev);
+    }
+    S.events = [...records.values()];
+  }, 'sync');
+  persist();
+  return keep;
+}
+
+function listen() {
+  stopListening();
+  const fid = st.fid;
+  if (!fid) return;
+  const epoch = listenerEpoch;
+  const active = () => st.fid === fid && listenerEpoch === epoch && !manualSync;
+  const failed = e => { if (active()) setState('err', errText(e)); };
+  let firstEvents = true, firstMeta = true;
+  unsubs.push(F.onSnapshot(eventQuery(fid), snap => {
+    if (!active()) return;
+    const fromServer = !snap.metadata.fromCache;
+    const initialServerRead = firstEvents;
+    const changes = snap.docChanges().filter(ch => !ch.doc.metadata.hasPendingWrites);
+    if (fromServer) {
+      if (firstEvents || changes.length) tally(firstEvents ? Math.max(1, changes.length) + 1 : changes.length);
+      firstEvents = false;
+    }
+    const docs = changes.filter(ch => ch.type !== 'removed').map(ch => ch.doc);
+    if (applyEventDocs(docs)) local(App.state);
+    if (fromServer) {
+      const ready = initialServerRead || docs.length || !st.lastSync;
+      if (ready) markSynced();
+      if (state !== 'on' || ready) setState('on');
+      recoverWidget(fid, !!docs.length);
+    }
+  }, failed));
   unsubs.push(F.onSnapshot(F.doc(db, 'families', fid), snap => {
+    if (!active()) return;
+    const d = snap.data();
     if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) { tally(firstMeta ? 2 : 1); firstMeta = false; }
-    const d = snap.data(); if (!d || !d.meta || snap.metadata.hasPendingWrites) return;
+    if (!d || !d.meta || snap.metadata.hasPendingWrites) return;
     const m = canon(d.meta); if (m === st.meta) return;
     st.meta = m; persist();
     App.applyRemote(S => { for (const k of META_KEYS) if (d.meta[k] !== undefined) S[k] = d.meta[k]; }, 'sync');
     if (!snap.metadata.fromCache) recoverWidget(fid, true);
-  }, e => setState('err', errText(e))));
+  }, failed));
+}
+
+async function checkMembership(fid, active) {
+  const family = F.doc(db, 'families', fid);
+  let me = await uid();
+  if (!active()) return me;
+  try {
+    await F.getDocFromServer(family);
+    tally(2);
+  } catch (e) {
+    if (!active() || !e.code?.includes('permission-denied')) throw e;
+    const current = auth.currentUser;
+    if (current) {
+      try { await A.getIdToken(current, true); }
+      catch (authError) {
+        if (!['auth/user-token-expired', 'auth/user-not-found', 'auth/invalid-user-token'].includes(authError.code)) throw authError;
+        if (auth.currentUser?.uid === current.uid && active()) await A.signOut(auth);
+      }
+      if (!active()) return me;
+      me = await uid();
+    }
+    if (!active()) return me;
+    try {
+      await F.setDoc(F.doc(db, 'families', fid, 'members', me), { joinedAt: F.serverTimestamp() });
+      tally(1, 1);
+    } catch (joinError) {
+      if (!active() || !joinError.code?.includes('permission-denied')) throw joinError;
+      await F.getDocFromServer(family);
+      tally(2);
+    }
+  }
+  return me;
+}
+
+async function sendCheckedEvents(fid, me, active) {
+  const writes = eventWrites(App.state, me);
+  let didWrite = false;
+  for (let i = 0; i < writes.length && active(); i += 80) {
+    const changes = writes.slice(i, i + 80).map(([id, value, data]) => ({
+      id, value, data, expected: st.synced[id] ?? 'DEL', ref: F.doc(db, 'families', fid, 'events', id),
+    }));
+    const result = await F.runTransaction(db, async tx => {
+      const docs = await Promise.all(changes.map(change => tx.get(change.ref)));
+      if (!active()) return null;
+      return changes.map((change, n) => {
+        const server = recordKey(docs[n].data());
+        const write = server === change.expected && server !== change.value;
+        const conflict = server !== change.expected && server !== change.value;
+        if (write) tx.set(change.ref, change.data);
+        return { id: change.id, value: conflict ? server : change.value, conflict, write };
+      });
+    });
+    if (!result || st.fid !== fid) return;
+    for (const item of result) {
+      st.synced[item.id] = item.value;
+      if (item.conflict) (st.conflicts ||= {})[item.id] = true;
+    }
+    const wrote = result.filter(item => item.write).length;
+    tally(changes.length + 1, wrote);
+    didWrite ||= wrote > 0;
+    persist();
+  }
+  if (didWrite && st.fid === fid) import('./push-server/web-notify.js').then(m => {
+    if (st.fid === fid) m.notifyFamily(fid, App.state);
+  }).catch(() => {});
+}
+
+async function syncNow() {
+  const fid = st.fid;
+  if (!fid || App.state.sample || busy || manualSync) return false;
+  const attempt = { changed: !!pushTimer };
+  manualSync = attempt;
+  clearTimeout(pushTimer); pushTimer = null;
+  stopListening();
+  const active = () => manualSync === attempt && st.fid === fid;
+  App.refresh();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject({ code: 'sync-timeout' }), 12000);
+  });
+  const synchronize = async () => {
+    const pending = [...pendingUploads].filter(([, family]) => family === fid).map(([upload]) => upload);
+    await Promise.allSettled(pending);
+    if (!active()) return;
+    const me = await checkMembership(fid, active);
+    if (!active()) return;
+    const snapshot = await F.getDocsFromServer(eventQuery(fid));
+    if (!active()) return;
+    const docs = snapshot.docs.filter(doc => !doc.metadata.hasPendingWrites);
+    tally(Math.max(1, docs.length) + 1);
+    applyEventDocs(docs, true);
+    if (docs.length) recoverWidget(fid, true);
+    const upload = sendCheckedEvents(fid, me, active);
+    pendingUploads.set(upload, fid);
+    try { await upload; } finally { pendingUploads.delete(upload); }
+  };
+  let synced = false;
+  try {
+    await Promise.race([synchronize(), deadline]);
+    if (!active()) return false;
+    state = 'on';
+    error = '';
+    markSynced();
+    synced = true;
+    return true;
+  } catch (e) {
+    if (active()) { state = 'err'; error = errText(e); }
+    return false;
+  } finally {
+    clearTimeout(timer);
+    manualSync = null;
+    listen();
+    if (synced && attempt.changed) local(App.state);
+    App.refresh();
+  }
+}
+
+function conflicts() {
+  return Object.keys(st.conflicts || {}).map(id => {
+    const serverKey = st.synced[id];
+    return { id, serverKey, local: App.state.events.find(ev => ev.id === id) || null,
+      server: serverKey && serverKey !== 'DEL' ? JSON.parse(serverKey) : null };
+  });
+}
+
+async function resolveConflict(id, serverKey, source) {
+  if (manualSync || !st.conflicts?.[id] || st.synced[id] !== serverKey) return false;
+  const fid = st.fid;
+  if (source === 'server') {
+    App.applyRemote(S => {
+      S.events = S.events.filter(ev => ev.id !== id);
+      if (serverKey !== 'DEL') S.events.push(JSON.parse(serverKey));
+    }, 'sync');
+    delete st.conflicts[id];
+    persist();
+    return true;
+  }
+  delete st.conflicts[id];
+  const synced = await syncNow();
+  if (!synced && st.fid === fid) (st.conflicts ||= {})[id] = true;
+  persist();
+  return synced && !st.conflicts?.[id];
 }
 
 async function begin(fid) {
-  st = { fid, cursor: 0, synced: {}, meta: null }; persist();
+  st = { fid, cursor: 0, synced: {}, meta: null, conflicts: {} }; persist();
   listen();
   push(App.state); // 이 휴대폰에 있던 기록도 가족에 올림
 }
 
 window.BabySync = {
-  status: () => ({ fid: st.fid, state, error, busy }),
+  status: () => ({ fid: st.fid, state, error, busy, refreshing: !!manualSync,
+    lastSync: st.lastSync || null, pending: unsentCount(), conflicts: Object.keys(st.conflicts || {}).length }),
+  syncNow,
+  conflicts,
+  resolveConflict,
   usage: () => ({ day: use.day, reads: use.reads, writes: use.writes, prev: use.prev, sentAt: use.sentAt }),
   local,
   flush,
@@ -270,7 +480,7 @@ window.BabySync = {
       // 가족의 아기 정보를 먼저 받아 이 휴대폰 값으로 덮어쓰지 않게 함
       const fam = await F.getDoc(F.doc(db, 'families', fid));
       tally(3, 1);
-      st = { fid, cursor: 0, synced: {}, meta: null };
+      st = { fid, cursor: 0, synced: {}, meta: null, conflicts: {} };
       if (fam.exists() && fam.data().meta) {
         const meta = fam.data().meta; st.meta = canon(meta);
         App.applyRemote(S => { for (const k of META_KEYS) if (meta[k] !== undefined) S[k] = meta[k]; }, 'sync');
@@ -283,8 +493,10 @@ window.BabySync = {
     busy = false; App.refresh();
   },
   async leave() {
-    const fid = st.fid; unsubs.forEach(f => f()); unsubs = [];
-    st = { fid: null, cursor: 0, synced: {}, meta: null }; persist(); state = 'off';
+    if (manualSync) return;
+    const fid = st.fid;
+    stopListening();
+    st = { fid: null, cursor: 0, synced: {}, meta: null, conflicts: {} }; persist(); state = 'off';
     try { const me = await uid(); await F.deleteDoc(F.doc(db, 'families', fid, 'members', me)); } catch (_) {}
   },
 };

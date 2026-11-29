@@ -74,6 +74,13 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 header h1{margin:0;font-size:20px;font-weight:700;text-wrap:balance}
 .iconbtn{width:44px;height:44px;border-radius:22px;border:0;background:var(--card);display:flex;align-items:center;justify-content:center}
 .iconbtn svg{stroke:var(--fg)}
+.syncIcon{position:relative;flex:none}
+.syncIcon[data-review]::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--warn);position:absolute;top:5px;right:5px}
+.todayHeader>div:last-child{flex-shrink:0}
+.todayHeader h1{font-size:clamp(17px,5vw,22px)}
+.syncSummary{color:var(--muted);font-size:12px;margin:-2px 0 0}
+.syncChoice{display:grid;gap:4px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
+.syncChoice .small{overflow-wrap:anywhere}
 .iconbtn:disabled{opacity:.35;cursor:default}
 .seg{display:flex;background:var(--line);border-radius:12px;padding:3px}
 .seg button{height:36px;min-width:52px;border:0;border-radius:9px;background:transparent;color:var(--muted);font-size:14px}
@@ -260,12 +267,12 @@ body.nodock .dock{display:none}
   </div>
 </div>
 <div id="sheetRoot"></div>
-<div class="toast" id="toast" hidden></div>
+<div class="toast" id="toast" role="status" hidden></div>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 
 <script>
 (function(){
-const VERSION='0.3.67';
+const VERSION='0.3.68';
 const MIN=60000, H=60*MIN, DAY=24*H, GAP_MIN=4*H, MONTH_D=30.4375;
 const KEY='babylog-v1';
 const $=s=>document.querySelector(s);
@@ -569,6 +576,7 @@ function growthPoints(key){ const bd=S.baby.birth?new Date(S.baby.birth+'T00:00'
 
 // ---------- 공통 조각 ----------
 const ICON={prev:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
+  sync:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 5v5h-5M4 19v-5h5M5 9a7.5 7.5 0 0 1 12.4-3L20 9M4 15l2.6 3A7.5 7.5 0 0 0 19 15"/></svg>',
   next:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>'};
 function sampleBanner(){ return S.sample?`<div class="sample"><span>지금 보이는 기록은 <b>예시 데이터</b>예요.</span><button class="linkbtn" type="button" data-act="clear">비우고 내 기록 시작</button></div>`:'' }
 let installHidden=pref('install-hide')==='1';
@@ -777,7 +785,47 @@ function feverCard(){
   const days=ageDays(Date.now()), young=days!==null&&days<91;
   return `<div class="alertline urgent"><b>${hm(t.start)} 체온 ${t.val}℃</b><br><span class="small">${young?'생후 3개월 미만 아기의 38℃ 이상 발열은 바로 진료가 필요한 신호예요. 소아과나 응급실에 연락하세요.':'열이 계속되거나 처지면 소아과 진료를 받으세요.'} 참고 정보이며 진단이 아니에요.</span></div>`;
 }
+function familySyncButton(st, iconOnly = false){
+  if(!st?.fid||S.sample) return '';
+  const label=st.refreshing?'동기화 중…':st.conflicts?'동기화할 기록 확인':'지금 동기화';
+  const disabled=st.refreshing||st.busy?'disabled':'';
+  return iconOnly
+    ?`<button class="iconbtn syncIcon" type="button" data-act="famSync" aria-label="${label}" title="${label}" ${st.conflicts?'data-review':''} ${disabled}>${ICON.sync}</button>`
+    :`<button class="btn full" type="button" data-act="famSync" ${disabled}>${label}</button>`;
+}
+function familySyncSummary(st){
+  if(!st?.fid||S.sample) return '';
+  if(st.refreshing) return '가족 기록을 대조하는 중…';
+  if(st.conflicts) return '확인이 필요한 기록 '+st.conflicts+'건';
+  if(st.state==='err') return st.error;
+  if(st.pending) return '아직 못 보낸 기록 '+st.pending+'건';
+  return st.lastSync?'마지막 가족 동기화 '+md(st.lastSync)+' '+hm(st.lastSync):'가족 연결 확인 중…';
+}
+function openFamilyConflicts(sy){
+  const list=sy.conflicts();
+  if(!list.length){ closeSheet(); return }
+  const item=list[0];
+  const describe=ev=>ev?`<span>${esc(evTitle(ev))}</span><span class="small muted">${md(ev.start)} ${hm(ev.start)}${ev.end?' – '+md(ev.end)+' '+hm(ev.end):''}${ev.note?' · '+esc(ev.note):''}</span>`:'삭제된 기록';
+  openSheet(`<h2>양쪽에서 바뀐 기록</h2>
+    <p class="small muted">확인이 필요한 기록 ${list.length}건 중 하나예요. 남길 기록을 선택해 주세요.</p>
+    <div class="syncChoice"><b>이 휴대폰</b>${describe(item.local)}</div>
+    <div class="syncChoice"><b>가족 서버</b>${describe(item.server)}</div>
+    <button class="btn full" type="button" data-sync-choice="local">이 휴대폰 기록 적용</button>
+    <button class="btn ghost full" type="button" data-sync-choice="server">서버 기록 적용</button>
+    <button class="btn ghost full" type="button" id="syncLater">나중에 확인</button>`,()=>{
+    $('#syncLater').onclick=()=>closeSheet();
+    const buttons=[...$('#sw').querySelectorAll('[data-sync-choice]')];
+    for(const button of buttons) button.onclick=async()=>{
+      buttons.forEach(b=>b.disabled=true);
+      const applied=await sy.resolveConflict(item.id,item.serverKey,button.dataset.syncChoice);
+      if(!applied) toast(sy.status().error||'한쪽에서 기록이 다시 바뀌었어요. 두 기록을 확인해 주세요.');
+      else toast('선택한 기록을 적용했어요');
+      if($('#sw')?.querySelector('#syncLater')) openFamilyConflicts(sy);
+    };
+  });
+}
 function renderToday(){
+  const sync=window.BabySync?.status(), syncSummary=familySyncSummary(sync);
   const d=view.day, today=dayStart(Date.now()), st=dayStats(d), gaps=gapsOfDay(d), now=Date.now();
   const lf=lastOf(x=>x.type==='feed'), ls=liveSleep();
   const lfl=d===today&&liveFeed();
@@ -809,8 +857,9 @@ function renderToday(){
   }
   const comp=Math.round(completeness(d)*100);
   return `${sampleBanner()}${d===today?installBanner():''}
-  <header class="row between"><div class="row" style="flex-direction:column;align-items:flex-start;gap:0"><span class="small muted">${esc(S.baby.name)}${S.baby.name&&ageText(d)?' · ':''}${ageText(d)}</span><label class="datepick"><h1>${L10N.dateLong(d)}</h1><input type="date" data-pick="day" value="${ymdOf(d)}" max="${ymdOf(today)}" aria-label="날짜 골라 이동"></label></div>
-  <div class="row"><button class="iconbtn" type="button" aria-label="이전 날" data-act="prev">${ICON.prev}</button><button class="iconbtn" type="button" aria-label="다음 날" data-act="next" ${d>=today?'disabled':''}>${ICON.next}</button></div></header>
+  <header class="row between todayHeader"><div class="row" style="flex-direction:column;align-items:flex-start;gap:0"><span class="small muted">${esc(S.baby.name)}${S.baby.name&&ageText(d)?' · ':''}${ageText(d)}</span><label class="datepick"><h1>${L10N.dateLong(d)}</h1><input type="date" data-pick="day" value="${ymdOf(d)}" max="${ymdOf(today)}" aria-label="날짜 골라 이동"></label></div>
+  <div class="row">${familySyncButton(sync,true)}<button class="iconbtn" type="button" aria-label="이전 날" data-act="prev">${ICON.prev}</button><button class="iconbtn" type="button" aria-label="다음 날" data-act="next" ${d>=today?'disabled':''}>${ICON.next}</button></div></header>
+  ${syncSummary?`<p class="syncSummary" aria-live="polite">${esc(syncSummary)}</p>`:''}
   ${d===today?feverCard():''}${d===today?voiceTipHTML(false):''}${top}${feedCheckCard(d)}${dups.map(dupHTML).join('')}
   <div class="stats">
     ${S.items.feed?`<div class="card"><span class="small muted">수유 ${st.feeds}회</span><b style="color:var(--feed-text)">${st.ml}ml</b></div>`:''}
@@ -1252,8 +1301,10 @@ function familyHTML(){
   const lab={on:['on','연결됨'],off:['','연결 안 됨 · 기록은 이 휴대폰에 저장 중'],err:['err',st.error||'오류']}[st.state]||['',''];
   return `<div class="card panel" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px">
     <span class="small muted">초대코드 (배우자 휴대폰에서 입력)</span><div class="code">${esc(st.fid)}</div>
-    <div class="row small"><span class="dot ${lab[0]}"></span><span>${esc(lab[1])}</span></div>
-    <div class="row"><button class="btn ghost" style="flex:1" type="button" data-act="famShare">코드 보내기</button><button class="btn ghost" style="flex:1" type="button" data-act="famLeave">가족에서 나가기</button></div></div>`;
+    <div class="row small"><span class="dot ${lab[0]}"></span><span>${esc(st.refreshing?'동기화 중…':lab[1])}</span></div>
+    <span class="small muted">${esc(familySyncSummary(st))}</span>
+    ${familySyncButton(st)}
+    <div class="row"><button class="btn ghost" style="flex:1" type="button" data-act="famShare">코드 보내기</button><button class="btn ghost" style="flex:1" type="button" data-act="famLeave" ${st.refreshing?'disabled':''}>가족에서 나가기</button></div></div>`;
 }
 // 설정: 대분류 타일(한 화면) → 누르면 그 분류의 세부 설정 화면. view.setCat = 지금 열린 분류
 const SET_CATS=[
@@ -1849,6 +1900,11 @@ $('#app').addEventListener('click',async e=>{
   if(a==='famJoin'&&sy){ const c=($('#famCode').value||'').trim(); if(!c){toast('초대코드를 넣어 주세요');return} await sy.join(c);
     if(sy.status().fid&&!S.onboarded){ S.onboarded=true; S.sample=false; view.ob=0; view.tab='today'; view.joinCode=''; view.scrollLatest=true; save() }
     render() }
+  if(a==='famSync'&&sy&&!sy.status().refreshing){
+    const synced=await sy.syncNow();
+    if(synced&&sy.status().conflicts) openFamilyConflicts(sy);
+    else toast(synced?'동기화했어요':sy.status().error||'동기화할 수 없어요');
+  }
   if(a==='famShare'&&sy){ const c=sy.status().fid, txt='베이비노트 가족 초대코드: '+c;
     try{ if(navigator.share){ await navigator.share({text:txt}); return } }catch(_){return}
     try{ await navigator.clipboard.writeText(c); toast('초대코드를 복사했어요') }catch(_){ toast('코드를 길게 눌러 복사하세요') } }

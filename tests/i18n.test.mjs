@@ -2,10 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { extract } from '../tools/i18n-extract.mjs';
 
-const root = new URL('../', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../', import.meta.url));
 const read = p => readFileSync(root + p, 'utf8');
 function load(lang) {
   const ctx = { navigator: { language: 'ko' }, localStorage: { getItem: () => lang, setItem() {} },

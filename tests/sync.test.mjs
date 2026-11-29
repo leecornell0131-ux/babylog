@@ -6,29 +6,62 @@ const source = await readFile(new URL('../sync.js', import.meta.url), 'utf8');
 const canonical = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x)
   ? Object.fromEntries(Object.keys(x).sort().map(k => [k, x[k]])) : x);
 const tick = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
-async function fixture(shared = true) {
+async function fixture(shared = true, hasAccess = true, expired = false) {
   const S = { baby: { name: '아기' }, items: {}, gaps: {}, events: [{ id: 'old', type: 'sleep', start: 1, end: null }] };
   const meta = canonical({ baby: S.baby, items: S.items, gaps: S.gaps });
   const saved = shared ? { fid: 'AAAAAAAAAA', cursor: 1000000, synced: { old: canonical(S.events[0]) }, meta } : {};
   const values = new Map([['babylog-sync-v1', JSON.stringify(saved)]]), timers = new Map();
-  const snapshots = [], commits = [], notifications = [], observations = [];
+  const snapshots = [], commits = [], notifications = [], observations = [], joins = [], pulls = [], transactions = [];
+  const serverEvents = new Map([['old', {...S.events[0]}]]);
   const app = { state: S, refresh() {}, applyRemote: f => f(S), toast() {} };
   const F = { Timestamp: { fromMillis: n => n }, serverTimestamp: () => 'SERVER',
     collection: (...args) => args.slice(1).join('/'), doc: (...args) => args.slice(1).join('/'),
     where: (...args) => args, orderBy: v => v, query: (...args) => args,
-    onSnapshot(target, cb) { snapshots.push({ target, cb }); return () => {}; },
+    onSnapshot(target, ...args) {
+      const [cb, error] = args.slice(-2);
+      snapshots.push({ target, cb, error, options: args.length === 3 ? args[0] : {} });
+      return () => {};
+    },
+    async getDocFromServer() { if (!hasAccess) throw { code: 'permission-denied' }; },
+    getDocsFromServer() { return new Promise(resolve => pulls.push(resolve)); },
+    async runTransaction(db, save) {
+      const writes = [];
+      const result = await save({
+        async get(ref) { const data = serverEvents.get(ref.split('/').at(-1)); return { data: () => data }; },
+        set(ref, data) { writes.push({ ref, data }); },
+      });
+      transactions.push(writes);
+      return result;
+    },
+    async setDoc(target, data) { joins.push({ target, data }); hasAccess = true; },
     writeBatch() { const writes = []; return { set: (ref, data) => writes.push({ ref, data }), update: (ref, data) => writes.push({ ref, data }),
       commit() { return new Promise((resolve, reject) => commits.push({ writes, resolve, reject })); } }; },
   };
+  const auth = { currentUser: { uid: 'me' }, async authStateReady() {} };
+  const A = {
+    async getIdToken() { if (expired) throw { code: 'auth/user-token-expired' }; return 'token'; },
+    async signOut(a) { a.currentUser = null; },
+    async signInAnonymously(a) { a.currentUser = { uid: 'replacement' }; return { user: a.currentUser }; },
+  };
   const context = { window: { BabyApp: app }, localStorage: { getItem: k => values.get(k), setItem: (k, v) => values.set(k, v) },
-    A: {}, F, db: {}, auth: { currentUser: { uid: 'me' } }, crypto: globalThis.crypto,
-    setTimeout(f) { const id = {}; timers.set(id, f); return id; }, clearTimeout: id => timers.delete(id),
+    A, F, db: {}, auth, crypto: globalThis.crypto,
+    setTimeout(f, delay) { const id = { delay }; timers.set(id, f); return id; }, clearTimeout: id => timers.delete(id),
     notifyModule: { notifyFamily: (...v) => notifications.push(v), observeFamily: (...v) => observations.push(v), retryPending() {} },
   };
   vm.runInNewContext(source.slice(source.indexOf("const LS = 'babylog-sync-v1'"))
     .replaceAll("import('./push-server/web-notify.js')", 'Promise.resolve(notifyModule)'), context);
   await tick();
-  return { S, app, snapshots, commits, notifications, observations, usage: () => context.window.BabySync.usage(),
+  return { S, app, snapshots, commits, notifications, observations, joins, pulls, transactions, serverEvents,
+    syncNow: () => context.window.BabySync.syncNow(),
+    status: () => context.window.BabySync.status(),
+    conflicts: () => context.window.BabySync.conflicts(),
+    resolveConflict: (id, serverKey, source) => context.window.BabySync.resolveConflict(id, serverKey, source),
+    readRecords(records = []) {
+      for (const data of records) serverEvents.set(data.id, data);
+      pulls.at(-1)({ docs: records.map(data => ({ id: data.id, metadata: { hasPendingWrites: false }, data: () => data })) });
+    },
+    expireRefresh() { for (const [id, f] of timers) if (id.delay === 12000) { timers.delete(id); f(); } },
+    usage: () => context.window.BabySync.usage(),
     async save() { context.window.BabySync.local(S); for (const [id, f] of [...timers]) { timers.delete(id); f(); } await tick(); } };
 }
 test('401 changed records notify once only after both batches succeed', async () => {
@@ -111,4 +144,93 @@ test('an edited (not tapped) later wake time is still accepted', async () => {
   Object.assign(f.S.events[0], { end: 821, tap: 821 }); await f.save(); f.commits[0].resolve(); await f.save();
   remote(f, { end: 840 }); await f.save();
   assert.equal(f.S.events[0].end, 840);
+});
+
+
+const partner = { id: 'partner', type: 'diaper', start: 30, by: 'them', u: { toMillis: () => 1000004 } };
+
+test('manual sync reads family records before applying or uploading anything', async () => {
+  const f = await fixture();
+  f.S.events.push({ id: 'offline-feed', type: 'feed', start: 35, ml: 150 });
+  const refresh = f.syncNow(); await tick();
+  assert.equal(f.pulls.length, 1);
+  assert.equal(f.transactions.length, 0);
+  assert.equal(f.commits.length, 0);
+  assert.equal(f.status().refreshing, true);
+  f.readRecords([partner]);
+  assert.equal(await refresh, true);
+  assert.equal(f.S.events.length, 3);
+  assert.equal(f.transactions[0][0].data.id, 'offline-feed');
+  assert.equal(f.status().refreshing, false);
+  assert.equal(f.joins.length, 0);
+});
+
+test('manual sync restores only this device membership after permission is denied', async () => {
+  const f = await fixture(true, false);
+  f.S.events.push({ id: 'offline-feed', type: 'feed', start: 35, ml: 150 });
+  const refresh = f.syncNow(); await tick();
+  assert.equal(f.joins[0].target, 'families/AAAAAAAAAA/members/me');
+  f.readRecords();
+  assert.equal(await refresh, true);
+  assert.equal(f.transactions[0][0].data.id, 'offline-feed');
+  assert.equal(f.status().state, 'on');
+});
+
+test('an expired Firebase UID is replaced while the existing family and local records survive', async () => {
+  const f = await fixture(true, false, true);
+  f.S.events.push({ id: 'pending-feed', type: 'feed', start: 35, ml: 150 });
+  const refresh = f.syncNow(); await tick();
+  assert.equal(f.joins[0].target, 'families/AAAAAAAAAA/members/replacement');
+  assert.equal(f.status().pending, 1);
+  assert.equal(f.status().lastSync, null);
+  f.readRecords();
+  assert.equal(await refresh, true);
+  assert.equal(f.status().fid, 'AAAAAAAAAA');
+  assert.equal(f.status().pending, 0);
+  assert.ok(f.status().lastSync > 0);
+  assert.equal(f.transactions[0][0].data.by, 'replacement');
+  assert.equal(f.S.events.length, 2);
+});
+
+test('manual comparison protects simultaneous edits from both sides', async () => {
+  const f = await fixture();
+  f.S.events[0].end = 829;
+  const refresh = f.syncNow(); await tick();
+  f.readRecords([{ id: 'old', type: 'sleep', start: 1, end: 840 }]);
+  assert.equal(await refresh, true);
+  assert.equal(f.S.events[0].end, 829);
+  assert.equal(f.transactions.length, 0);
+  assert.equal(f.status().lastSync, null);
+  const [conflict] = f.conflicts();
+  assert.equal(conflict.local.end, 829);
+  assert.equal(conflict.server.end, 840);
+  await f.save();
+  assert.equal(f.commits.length, 0);
+  assert.equal(await f.resolveConflict('old', conflict.serverKey, 'server'), true);
+  assert.equal(f.S.events[0].end, 840);
+  assert.equal(f.conflicts().length, 0);
+});
+
+test('manual transaction protects a server change made after the first comparison', async () => {
+  const f = await fixture();
+  f.S.events[0].end = 829;
+  const refresh = f.syncNow(); await tick();
+  f.readRecords();
+  f.serverEvents.set('old', { id: 'old', type: 'sleep', start: 1, end: 855 });
+  assert.equal(await refresh, true);
+  assert.equal(f.transactions[0].length, 0);
+  assert.equal(f.conflicts()[0].server.end, 855);
+  assert.equal(f.S.events[0].end, 829);
+});
+
+test('manual sync times out without losing records and can be retried', async () => {
+  const f = await fixture();
+  const refresh = f.syncNow(); await tick();
+  f.expireRefresh();
+  assert.equal(await refresh, false);
+  assert.equal(f.status().state, 'err');
+  const retry = f.syncNow(); await tick();
+  f.readRecords();
+  assert.equal(await retry, true);
+  assert.equal(f.S.events.length, 1);
 });
