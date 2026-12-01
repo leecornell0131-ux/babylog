@@ -365,7 +365,7 @@ function savedFamily(){
   try { const fid=JSON.parse(localStorage.getItem('babylog-sync-v1')||'{}').fid; return /^[A-Z0-9]{10}$/.test(fid)?fid:null }
   catch (_) { return null }
 }
-let recovery=initialRecords.kind==='valid'&&(initialRecords.state.onboarded||!savedFamily())?null:{kind:'checking'};
+let recovery=initialRecords.kind==='valid'&&initialRecords.state.onboarded?null:{kind:'checking'};
 let familyRecoveryPending=pref('family-recovery')==='1'&&!!savedFamily();
 function saveRecords(state, reset=false){
   try{
@@ -1752,7 +1752,6 @@ $('#importFile').addEventListener('change',async e=>{
       toast('백업 파일에서 기록을 복원했어요');
       return;
     }
-    if(!Array.isArray(st.events)) throw new Error('형식');
     if(S.onboarded&&!S.sample&&(S.events.length||S.baby.birth)){
       // 기존 기록이 있으면 합치기 (같은 id는 건너뜀), 비어 있는 아기 정보만 채움
       const ids=new Set(S.events.map(x=>x.id)); let n=0; st.events.forEach(x=>{if(!ids.has(x.id)){S.events.push(x);n++}}); S.gaps={...st.gaps,...S.gaps};

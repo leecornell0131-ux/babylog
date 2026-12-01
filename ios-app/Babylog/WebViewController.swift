@@ -226,7 +226,7 @@ class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, W
                                replyHandler: @escaping (Any?, String?) -> Void) {
         let origin = message.frameInfo.securityOrigin
         guard message.name == "babyRecovery", message.frameInfo.isMainFrame,
-              origin.protocol == "https", origin.host == Self.host,
+              origin.protocol == "https", origin.host == Self.host, origin.port == 0 || origin.port == 443,
               let path = message.frameInfo.request.url?.path,
               path == "/babylog" || path == "/babylog/" || path == "/babylog/index.html",
               let body = message.body as? [String: Any], let operation = body["op"] as? String else {

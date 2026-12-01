@@ -90,6 +90,19 @@ test('a known family restores from server reads without uploads or membership ch
   assert.equal(f.transactions.length, 0);
   assert.equal(f.joins.length, 0);
 });
+
+test('a restored phone copy cannot recreate a deleted family record during recovery or the next save', async () => {
+  const f = await fixture(true, true, false, true, true);
+  f.S.events.push({ id: 'old', type: 'sleep', start: 1, end: null });
+  f.readRecords([{ id: 'old', del: true }]);
+  await tick();
+  assert.equal(f.status().conflicts, 1);
+  assert.equal(f.conflicts()[0].server, null);
+  assert.equal(f.commits.length, 0);
+  f.S.events.push({ id: 'new', type: 'diaper', start: 10 });
+  await f.save();
+  assert.deepEqual(Array.from(f.commits[0].writes, write => write.data.id), ['new']);
+});
 test('401 changed records notify once only after both batches succeed', async () => {
   const f = await fixture();
   for (let i = 0; i < 401; i++) f.S.events.push({ id: 'e' + i, type: 'diaper', start: i + 10 });
