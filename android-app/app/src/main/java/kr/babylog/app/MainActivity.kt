@@ -26,6 +26,8 @@ import android.view.Gravity
 import android.widget.LinearLayout
 import com.google.android.gms.ads.AdView
 import android.widget.Toast
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.File
 
@@ -93,6 +95,19 @@ class MainActivity : Activity() {
             userAgentString = "$userAgentString BabylogAndroid/${BuildConfig.VERSION_CODE}"
         }
         web.addJavascriptInterface(Bridge(), "BabyNative")
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "BabyRecoveryAndroid", setOf("https://$HOST")) {
+                    view, message, _, isMainFrame, reply ->
+                val path = view.url?.let { Uri.parse(it).path }
+                if (isMainFrame && (path == "/babylog/" || path == "/babylog/index.html" || path == "/babylog")) {
+                    runCatching { JSONObject(message.data.orEmpty()) }.getOrNull()?.let { request ->
+                        RecordRecovery.handle(noBackupFilesDir, request) { response ->
+                            runOnUiThread { if (!isDestroyed) runCatching { reply.postMessage(response) } }
+                        }
+                    }
+                }
+            }
+        }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 val u = req.url

@@ -45,7 +45,10 @@ try { Object.assign(use, JSON.parse(localStorage.getItem(UL) || '{}')); } catch 
 if (!use.dev) { const a = new Uint32Array(2); crypto.getRandomValues(a); use.dev = Array.from(a, n => n.toString(36).padStart(7, '0').slice(-7)).join(''); }
 let useTimer = null;
 // 베타 테스터 번호(설정에서 코드를 넣은 휴대폰만). 테스터는 가족 공유를 안 써도 하루 기록 개수를 보냄
-const testerNo = () => { const n = +localStorage.getItem('babylog-v1-tester'); return n >= 1 && n <= 99 ? n : 0; };
+const testerNo = () => {
+  try { const n = +localStorage.getItem('babylog-v1-tester'); return n >= 1 && n <= 99 ? n : 0; }
+  catch (_) { return 0; }
+};
 // 그 날(UTC) 이 휴대폰에서 남긴 기록 개수 (기록 내용은 보내지 않고 개수만)
 function evCount(day) {
   const dev = localStorage.getItem('babylog-v1-device'), from = Date.parse(day + 'T00:00:00Z'), to = from + 864e5;
@@ -63,6 +66,7 @@ function tally(reads, writes = 0) {
   clearTimeout(useTimer); useTimer = setTimeout(reportUsage, 5000);
 }
 async function reportUsage() {
+  if (App.writesBlocked) return;
   const fid = st.fid, tc = testerNo(); if (!fid && !tc) return;
   rollDay();
   const sends = [];
@@ -80,7 +84,7 @@ async function reportUsage() {
 const pendingUploads = new Map();
 const inflight = {}; // 올리는 중인 기록 {id: 정렬JSON}
 const setState = (s, e = '') => { state = s; error = e; App.refresh(); };
-const unsentCount = () => st.fid ? eventWrites(App.state, null, true).length : 0;
+const unsentCount = () => st.fid && !App.writesBlocked ? eventWrites(App.state, null, true).length : 0;
 function markSynced() {
   if (unsentCount() || Object.keys(st.conflicts || {}).length) return false;
   st.lastSync = Date.now();
@@ -118,7 +122,7 @@ function code() {
 let pushTimer = null, pushState = null; // 기다리는 올리기와 그때의 기록 (예시 데이터로 바뀐 뒤에도 그 기록을 올림)
 function local(S) {
   if (testerNo() && !S.sample) { clearTimeout(useTimer); useTimer = setTimeout(reportUsage, 5000); }
-  if (!st.fid || S.sample) return;
+  if (!st.fid || S.sample || App.writesBlocked) return;
   if (manualSync) { manualSync.changed = true; return; }
   clearTimeout(pushTimer); pushState = S;
   pushTimer = setTimeout(() => { pushTimer = null; push(S); }, 400);
@@ -151,11 +155,11 @@ function eventWrites(S, me, includeInflight = false) {
 }
 
 async function push(S) {
-  const fid = st.fid; if (!fid || manualSync) return;
+  const fid = st.fid; if (!fid || manualSync || S.sample || App.writesBlocked) return;
   let me;
   try { me = await uid(); }
   catch (e) { if (st.fid === fid) setState('err', errText(e)); return e; }
-  if (st.fid !== fid || manualSync) return;
+  if (st.fid !== fid || manualSync || App.writesBlocked) return;
   const writes = eventWrites(S, me);
   const m = metaOf(S), metaChanged = st.meta !== m && inflight.__meta !== m;
   if (!writes.length && !metaChanged) return;
@@ -266,7 +270,7 @@ function applyEventDocs(docs, compare = false) {
 function listen() {
   stopListening();
   const fid = st.fid;
-  if (!fid) return;
+  if (!fid || App.writesBlocked) return;
   const epoch = listenerEpoch;
   const active = () => st.fid === fid && listenerEpoch === epoch && !manualSync;
   const failed = e => { if (active()) setState('err', errText(e)); };
@@ -368,6 +372,7 @@ async function sendCheckedEvents(fid, me, active) {
 
 async function syncNow() {
   const fid = st.fid;
+  if (App.writesBlocked) return App.canRecoverFamily ? recoverFamily() : false;
   if (!fid || App.state.sample || busy || manualSync) return false;
   const attempt = { changed: !!pushTimer };
   manualSync = attempt;
@@ -449,16 +454,79 @@ async function begin(fid) {
   push(App.state); // 이 휴대폰에 있던 기록도 가족에 올림
 }
 
+async function recoverFamily(fid = st.fid) {
+  if (!fid || busy || !App.writesBlocked) return false;
+  busy = true; error = ''; App.refresh();
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject({ code: 'sync-timeout' }), 12000); });
+    const read = async () => {
+      await auth.authStateReady();
+      if (!auth.currentUser) throw { code: 'permission-denied' };
+      return Promise.all([
+        F.getDocFromServer(F.doc(db, 'families', fid)),
+        F.getDocsFromServer(F.collection(db, 'families', fid, 'events')),
+      ]);
+    };
+    const [family, events] = await Promise.race([read(), deadline]);
+    const meta = family.data()?.meta;
+    if (!meta?.baby || typeof meta.baby !== 'object' || Array.isArray(meta.baby)) throw new Error('가족의 아기 정보를 읽지 못했어요');
+    const docs = events.docs.filter(doc => !doc.metadata.hasPendingWrites);
+    tally(Math.max(1, docs.length) + 3);
+    const current = App.state;
+    const sameFamily = st.fid === fid;
+    const records = new Map((sameFamily && !current.sample ? current.events : []).map(event => [event.id, event]));
+    const next = { fid, cursor: 0, synced: Object.create(null), meta: canon(meta), conflicts: Object.create(null) };
+    for (const doc of docs) {
+      const data = doc.data();
+      if (!data) continue;
+      const id = doc.id, remote = recordKey(data), local = records.get(id);
+      next.cursor = Math.max(next.cursor, data.u?.toMillis() || 0);
+      next.synced[id] = remote;
+      if (local && canon(local) !== remote) {
+        next.conflicts[id] = true;
+      } else if (data.del) records.delete(id);
+      else records.set(id, strip(data));
+    }
+    if (sameFamily) for (const id of records.keys()) {
+      if (st.synced[id] !== undefined && !Object.hasOwn(next.synced,id)) {
+        next.synced[id] = 'DEL'; next.conflicts[id] = true;
+      }
+    }
+    const restored = { ...current, onboarded: true, sample: false, events: [...records.values()] };
+    for (const key of META_KEYS) if (meta[key] !== undefined) restored[key] = meta[key];
+    const previous = st;
+    localStorage.setItem(LS, JSON.stringify(next));
+    st = next;
+    if (!App.restoreFamily(restored)) {
+      st = previous; persist();
+      throw new Error('복구한 기록을 이 휴대폰에 저장하지 못했어요');
+    }
+    markSynced();
+    state = 'on';
+    listen();
+    App.toast('가족 기록을 복원했어요');
+    return true;
+  } catch (e) {
+    state = 'err'; error = errText(e);
+    return false;
+  } finally {
+    clearTimeout(timer); busy = false; App.refresh();
+  }
+}
+
 window.BabySync = {
   status: () => ({ fid: st.fid, state, error, busy, refreshing: !!manualSync,
     lastSync: st.lastSync || null, pending: unsentCount(), conflicts: Object.keys(st.conflicts || {}).length }),
   syncNow,
+  recover: () => App.canRecoverFamily ? recoverFamily() : false,
   conflicts,
   resolveConflict,
   usage: () => ({ day: use.day, reads: use.reads, writes: use.writes, prev: use.prev, sentAt: use.sentAt }),
   local,
   flush,
   async create() {
+    if (App.writesBlocked) return;
     busy = true; error = ''; App.refresh();
     try {
       const me = await uid(), fid = code(), S = App.state;
@@ -470,13 +538,15 @@ window.BabySync = {
     } catch (e) { error = errText(e); state = 'err'; }
     busy = false; App.refresh();
   },
-  async join(raw) {
+  async join(raw, recoverOnly = false) {
+    if (busy || (!!App.writesBlocked !== recoverOnly)) return false;
     const fid = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (fid.length !== 10) { error = '초대코드는 10자리예요'; App.refresh(); return; }
     busy = true; error = ''; App.refresh();
     try {
       const me = await uid();
       await F.setDoc(F.doc(db, 'families', fid, 'members', me), { joinedAt: F.serverTimestamp() });
+      if (recoverOnly) { busy = false; return recoverFamily(fid); }
       // 가족의 아기 정보를 먼저 받아 이 휴대폰 값으로 덮어쓰지 않게 함
       const fam = await F.getDoc(F.doc(db, 'families', fid));
       tally(3, 1);
@@ -487,13 +557,15 @@ window.BabySync = {
       }
       persist(); listen(); push(App.state);
       App.toast('가족에 참여했어요. 기록을 맞추는 중이에요');
+      busy = false; App.refresh(); return true;
     } catch (e) {
       error = (e && e.code || '').includes('permission-denied') ? '그런 초대코드가 없어요. 다시 확인해 주세요' : errText(e);
     }
     busy = false; App.refresh();
+    return false;
   },
   async leave() {
-    if (manualSync) return;
+    if (manualSync || App.writesBlocked) return;
     const fid = st.fid;
     stopListening();
     st = { fid: null, cursor: 0, synced: {}, meta: null, conflicts: {} }; persist(); state = 'off';
@@ -501,6 +573,7 @@ window.BabySync = {
   },
 };
 
-if (st.fid) { state = 'off'; listen(); push(App.state); }
+if (st.fid && App.canRecoverFamily) void recoverFamily();
+else if (st.fid && !App.writesBlocked) { state = 'off'; listen(); push(App.state); }
 setTimeout(reportUsage, 8000);
 App.refresh();
