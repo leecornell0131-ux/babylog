@@ -21,6 +21,7 @@
 <script src="sleep_rules.js"></script>
 <script src="sleep-colors.js"></script>
 <script src="import-format.js"></script>
+<script src="recovery.js"></script>
 <style>
 /* 레이아웃: 폰 폭 한 열 앱. 위 날짜·요약, 가운데 원형 또는 세로 24시간 + 기록 목록, 아래 큰 기록 버튼과 탭 */
 :root{
@@ -272,7 +273,7 @@ body.nodock .dock{display:none}
 
 <script>
 (function(){
-const VERSION='0.3.69';
+const VERSION='0.3.70';
 const MIN=60000, H=60*MIN, DAY=24*H, GAP_MIN=4*H, MONTH_D=30.4375;
 const KEY='babylog-v1';
 const $=s=>document.querySelector(s);
@@ -359,7 +360,47 @@ function sampleData(){
 let S;
 function normalize(st){ st.gaps=st.gaps||{}; st.dups=st.dups||{}; st.items=st.items||{feed:true,sleep:true,diaper:true}; st.baby={...emptyBaby(),...(st.baby||{})};
   st.events=(st.events||[]).map(e=>e.type==='memo'?{...e,type:'etc',sub:'memo'}:e); st.v=2; return st }
-function load(){ try{const raw=localStorage.getItem(KEY); if(raw){S=normalize(JSON.parse(raw)); return}}catch(e){} S=emptyState(); }
+const initialRecords=BabyRecovery.readState(KEY);
+function savedFamily(){
+  try { const fid=JSON.parse(localStorage.getItem('babylog-sync-v1')||'{}').fid; return /^[A-Z0-9]{10}$/.test(fid)?fid:null }
+  catch (_) { return null }
+}
+let recovery=initialRecords.kind==='valid'&&(initialRecords.state.onboarded||!savedFamily())?null:{kind:'checking'};
+let familyRecoveryPending=pref('family-recovery')==='1'&&!!savedFamily();
+function saveRecords(state, reset=false){
+  try{
+    localStorage.setItem(KEY,JSON.stringify(state));
+    if(BabyRecovery.real(state)) pref('known-install','1');
+  }catch(_){return false}
+  void BabyRecovery.save(state,reset);
+  return true;
+}
+async function findRecovery(){
+  if(!recovery){
+    if(BabyRecovery.real(S)){ pref('known-install','1'); void BabyRecovery.save(S) }
+    return;
+  }
+  const found=await BabyRecovery.find();
+  if(found.kind==='found') recovery=found;
+  else if(savedFamily()) recovery={kind:'family'};
+  else if(found.kind==='unreadable'||initialRecords.kind==='unreadable'||pref('known-install')==='1') recovery={kind:'unreadable'};
+  else recovery=null;
+  render();
+}
+function restoreRecords(state, fromFamily=false){
+  if(!BabyRecovery.real(state)) return false;
+  const restored=normalize(state), needsFamily=!fromFamily&&!!savedFamily();
+  try{
+    if(needsFamily) localStorage.setItem(KEY+'-family-recovery','1');
+    if(!saveRecords(restored)) return false;
+    if(!needsFamily) localStorage.removeItem(KEY+'-family-recovery');
+  }catch(_){return false}
+  S=restored; jSnap=jMap(S); recovery=null; familyRecoveryPending=needsFamily;
+  view.ob=0; view.tab='today'; view.day=dayStart(Date.now()); view.scrollLatest=true;
+  render();
+  if(needsFamily) void window.BabySync?.recover();
+  return true;
+}
 // ---------- 변경 내역 (문제를 찾을 때 쓰는 기록, 이 휴대폰에만 저장) ----------
 // 기록이 언제·어디서(앱 버튼/위젯·잠금화면·음성/가족 휴대폰에서 받음) 생기고 바뀌고 지워졌는지 남김.
 // 서버에 올리지 않아 운영비가 들지 않음. 설정 > 데이터 > "변경 내역 보내기"로 파일을 만들어 보낼 때만 밖으로 나감.
@@ -381,12 +422,13 @@ function journal(src,label){
 }
 function jNote(label){ journal('app',label) } // 기록은 안 바뀐 화면 동작 (입력 창 열기·닫기)
 let saveFailed=false;
-function save(){
+function save(resetBackup=false){
   fixLive(S); journal('app',jLabel); jLabel='';
-  try{localStorage.setItem(KEY,JSON.stringify(S)); saveFailed=false}catch(e){ if(!saveFailed) toast('저장 공간에 쓰지 못했어요. 백업 파일을 저장해 두세요'); saveFailed=true }
+  if(saveRecords(S,resetBackup)) saveFailed=false;
+  else { if(!saveFailed) toast('저장 공간에 쓰지 못했어요. 백업 파일을 저장해 두세요'); saveFailed=true; return }
   if(window.BabySync&&!S.sample) try{window.BabySync.local(S)}catch(e){console.warn(e)}
 }
-load(); jSnap=jMap(S);
+S=initialRecords.kind==='valid'?normalize(initialRecords.state):emptyState(); jSnap=jMap(S);
 
 let view={tab:'today',day:dayStart(Date.now()),exp:{days:7,q:'normal',anon:true,custom:''},growth:'wfa',ob:0};
 try{const v=JSON.parse(pref('tab')||'null'); if(v&&v.tab) view.tab=v.tab}catch(e){}
@@ -757,6 +799,15 @@ function renderWelcome(){
   ${installBanner()}
   ${voiceTipHTML(true)}
   <button class="btn full" style="height:52px" type="button" data-act="obDone">기록 시작하기</button></div>`;
+}
+function renderRecovery(){
+  const found=recovery.kind==='found', checking=recovery.kind==='checking';
+  const time=found?new Date(recovery.snapshot.savedAt).toLocaleString(L10N.lang):'';
+  const status=window.BabySync?.status();
+  return `<div class="welcome"><img src="icons/icon-192.png" alt=""><h1>${found?'저장된 기록을 찾았어요':'기록을 불러오는 중이에요'}</h1>
+  <p class="small muted" role="status">${found?`이 휴대폰에 자동으로 저장한 아기 정보와 기록을 복원할 수 있어요. <time>${esc(time)}</time>`:checking?'이 휴대폰에 저장된 복구본을 확인하고 있어요.':esc(status?.error||'기존 기록을 아직 열 수 없어요. 다시 시도하거나 백업 파일로 복원해 주세요.')}</p>
+  ${checking?'':`<button class="btn full" type="button" data-act="${found?'restoreLocal':'retryRecovery'}">${found?'기록 복원하기':'다시 시도'}</button>
+  <button class="btn ghost full" type="button" data-act="import">백업 파일 불러오기</button>${found?'':welcomeJoinHTML()}`}</div>`;
 }
 // 갤럭시 앱 음성 기록 안내: 튜토리얼 마지막 단계와 오늘 탭에 한 번. 초대코드로 바로 들어온 배우자는 튜토리얼을 건너뛰므로 오늘 탭에서도 보여 줌
 // 빅스비/구글 어시스턴트는 따로 설정 없이 "아기깼어 열어"로 바로 되고, 빠른 명령어(더 짧게 말하기)와 잠금 상태 사용만 휴대폰 설정이 필요함
@@ -1412,10 +1463,11 @@ function adPreviewHTML(){
 }
 function render(){
   const app=$('#app');
+  if(recovery){ document.body.classList.add('nodock'); app.innerHTML=renderRecovery(); return }
   document.body.classList.toggle('nodock',!S.onboarded);
   if(!S.onboarded){ app.innerHTML=renderWelcome(); return }
   const R={today:renderToday,week:renderWeek,growth:renderGrowth,export:renderExport,settings:renderSettings}[view.tab]||renderToday;
-  app.innerHTML=adPreviewHTML()+R();
+  app.innerHTML=(familyRecoveryPending?'<div class="card panel" role="status">폰의 기록은 복원했어요. 가족 기록은 확인이 끝날 때까지 전송을 멈췄어요. <button class="linkbtn" type="button" data-act="retryFamilyRecovery">다시 시도</button></div>':'')+adPreviewHTML()+R();
   document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-current',b.dataset.tab===view.tab?'page':'false'));
   const ls=liveSleep(); $('#bSleep').textContent=ls?'깼어요':'수면'; $('#bSleep').classList.toggle('awake',!!ls);
   const lfd=liveFeed(); $('#bFeed').textContent=lfd?'수유 끝':'수유'; $('#bFeed').classList.toggle('live',!!lfd);
@@ -1692,7 +1744,14 @@ $('#importFile').addEventListener('change',async e=>{
   const f=e.target.files[0]; e.target.value=''; if(!f) return;
   try{ const txt=await f.text(); let j; try{ j=JSON.parse(txt) }catch(_){ j=BabyImport.extractJSON(txt) }
     if(BabyImport.isImport(j)) return otherPreview(j);
-    const st=normalize(j.state||j);
+    const imported=j.state||j;
+    if(!imported||!Array.isArray(imported.events)||!imported.events.every(x=>x&&typeof x==='object'&&!Array.isArray(x))) throw new Error('형식');
+    const st=normalize(imported);
+    if(recovery){
+      if(!restoreRecords({...st,onboarded:true,sample:false})) throw new Error('저장');
+      toast('백업 파일에서 기록을 복원했어요');
+      return;
+    }
     if(!Array.isArray(st.events)) throw new Error('형식');
     if(S.onboarded&&!S.sample&&(S.events.length||S.baby.birth)){
       // 기존 기록이 있으면 합치기 (같은 id는 건너뜀), 비어 있는 아기 정보만 채움
@@ -1852,6 +1911,13 @@ const gHold={t:0,row:null,x:0,y:0,fired:0};
     if(!e.target.closest('button')) evSheet(r.dataset.gev) },true) })();
 $('#app').addEventListener('click',async e=>{
   const t=e.target.closest('button'); if(!t) return;
+  if(t.dataset.act==='retryRecovery') return location.reload();
+  if(t.dataset.act==='retryFamilyRecovery') return window.BabySync?.recover();
+  if(t.dataset.act==='restoreLocal'&&recovery?.kind==='found'){
+    if(restoreRecords(recovery.snapshot.state)) toast('이 휴대폰에 저장된 기록을 복원했어요');
+    else toast('복원한 기록을 저장하지 못했어요. 다시 시도해 주세요');
+    return;
+  }
   if(t.dataset.ev) return evSheet(t.dataset.ev);
   if(t.dataset.setcat){ const k=t.dataset.setcat; view.setCat=view.setCat===k?null:k; render(); const r=$('#set-'+k); if(r&&view.setCat) r.scrollIntoView({block:'nearest',behavior:'smooth'}); return }
   if(t.dataset.tabgo){view.tab=t.dataset.tabgo;return render()}
@@ -1912,14 +1978,15 @@ $('#app').addEventListener('click',async e=>{
   if(a==='copy'){const txt=L10N.t(exportText()); const ok=()=>toast('복사했어요. AI 앱에 붙여넣으세요');
     const fallback=()=>{const r=document.createRange(); r.selectNodeContents($('#out')); const s=getSelection(); s.removeAllRanges(); s.addRange(r); toast('텍스트를 선택해 두었어요. 길게 눌러 복사하세요')};
     try{ navigator.clipboard.writeText(txt).then(ok,fallback) }catch(_){ fallback() } }
-  if(a==='clear'){ if(t.dataset.ok){ const wasSample=S.sample; S={...emptyState(),onboarded:true,items:S.items,baby:wasSample?emptyBaby():S.baby}; save(); view.tab='settings'; render(); toast(wasSample?'비웠어요. 아기 정보부터 넣어 주세요':'모든 기록을 지웠어요') }
+  if(a==='clear'){ if(t.dataset.ok){ const wasSample=S.sample; S={...emptyState(),onboarded:true,items:S.items,baby:wasSample?emptyBaby():S.baby}; save(true); view.tab='settings'; render(); toast(wasSample?'비웠어요. 아기 정보부터 넣어 주세요':'모든 기록을 지웠어요') }
     else { t.dataset.ok=1; t.textContent='한 번 더 누르면 모두 지워요' } }
   if(a==='sample'){ if(S.onboarded&&!S.sample&&S.events.length&&!t.dataset.ok){ t.dataset.ok=1; t.textContent='내 기록이 지워져요. 한 번 더 누르기'; return }
     S=sampleData(); save(); view.day=dayStart(Date.now()); view.tab='today'; render(); toast('예시 데이터를 넣었어요') }
   const sy=window.BabySync;
   if(a==='famCreate'&&sy){ await sy.create(); render() }
-  if(a==='famJoin'&&sy){ const c=($('#famCode').value||'').trim(); if(!c){toast('초대코드를 넣어 주세요');return} await sy.join(c);
-    if(sy.status().fid&&!S.onboarded){ S.onboarded=true; S.sample=false; view.ob=0; view.tab='today'; view.joinCode=''; view.scrollLatest=true; save() }
+  if(a==='famJoin'&&sy){ const c=($('#famCode').value||'').trim(); if(!c){toast('초대코드를 넣어 주세요');return}
+    if(recovery){ await sy.join(c,true); return render() }
+    if(await sy.join(c)&&!S.onboarded){ S.onboarded=true; S.sample=false; view.ob=0; view.tab='today'; view.joinCode=''; view.scrollLatest=true; save() }
     render() }
   if(a==='famSync'&&sy&&!sy.status().refreshing){
     const synced=await sy.syncNow();
@@ -1946,16 +2013,20 @@ $('#app').addEventListener('input',e=>{ if(e.target.id==='famCode') view.joinCod
 // 가족 공유 모듈이 쓰는 연결점
 window.BabyApp={
   get state(){return S},
+  get writesBlocked(){return !!recovery||familyRecoveryPending},
+  get canRecoverFamily(){return recovery?.kind==='family'||familyRecoveryPending},
+  restoreFamily(state){return restoreRecords(state,true)},
   // src: 'sync' = 가족 휴대폰에서 받은 기록. 없으면 위젯·잠금화면·음성 (갤럭시·아이폰 앱의 bridge)
   applyRemote(fn,src){
+    if(recovery) return;
     // 위젯·잠금화면·음성(bridge)이 진행 중 기록을 끝냈으면 버튼으로 끝낸 것으로 표시
     const live=src==='sync'?null:new Set(S.events.filter(x=>x.end===null).map(x=>x.id));
     // 위젯·잠금화면·음성 기록은 '지금' 기록이라 오늘 화면을 보여 줌. 밤새 백그라운드에 있던 앱은 자정이 지난 걸 몰라
     // 어제 화면으로 열렸음 (10/31: 잠금화면 '깼어요' → 토요일 화면)
     if(live){ rollDay(); if(view.tab==='today') view.day=dayStart(Date.now()) }
     fn(S); if(live) S.events.forEach(x=>{ if(live.has(x.id)&&x.end!=null) x.tap=x.end });
-    const fixed=fixLive(S); journal(src==='sync'?'sync':'native',''); try{localStorage.setItem(KEY,JSON.stringify(S))}catch(_){}
-    if(fixed&&window.BabySync&&!S.sample) try{window.BabySync.local(S)}catch(_){}
+    const fixed=fixLive(S); journal(src==='sync'?'sync':'native','');
+    if(saveRecords(S)&&fixed&&window.BabySync&&!S.sample) try{window.BabySync.local(S)}catch(_){}
     if(!$('#sw')&&!(document.activeElement&&/INPUT/.test(document.activeElement.tagName))) render() },
   refresh(){ rollDay(); checkUpdate(); if(!$('#sw')) render() },
   // 광고 표시 여부 (갤럭시 앱이 AdMob 배너를 띄울지 판단). localStorage 'babylog-v1-ads' = '0'이면 끔, 그 밖엔 켬.
@@ -1970,6 +2041,7 @@ function rollDay(){ const t=dayStart(Date.now()); if(t===shownToday) return; if(
 // 초대 링크 ?t=LN07-ABCD 로 열면 테스터 코드 자동 등록 (웹앱용. 갤럭시·아이폰 앱은 설정에서 입력)
 try{ const tq=new URLSearchParams(location.search).get('t'); if(tq){ history.replaceState(null,'',location.pathname); testerMatch(tq).then(n=>{ if(n){ testerOn(n); render(); toast('얼리버드 '+n+'번으로 등록했어요') } }) } }catch(_){}
 render();
+const recoveryReady=findRecovery();
 setInterval(()=>{ rollDay(); if(!$('#sw')&&view.tab==='today'&&!(document.activeElement&&document.activeElement.tagName==='INPUT')) render() },60000);
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ rollDay(); checkUpdate(); if(!$('#sw')) render() } });
 // 새 버전이 올라왔으면 화면을 다시 열어 최신 코드로 바꿈 (앱을 며칠씩 켜 두는 휴대폰도 같은 버전을 쓰게).
@@ -1984,7 +2056,7 @@ async function checkUpdate(){
 setInterval(checkUpdate,30*60000);
 
 if('serviceWorker' in navigator && topLevel && location.protocol==='https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
-if(window.FIREBASE_CONFIG) import('./sync.js').then(()=>{ if(view.tab==='settings') render() }).catch(e=>{console.warn('sync load failed',e)});
+if(window.FIREBASE_CONFIG) recoveryReady.then(()=>import('./sync.js')).then(()=>{ if(recovery||!S.onboarded||view.tab==='settings') render() }).catch(e=>{console.warn('sync load failed',e)});
 })();
 </script>
 </body>

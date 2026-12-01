@@ -6,14 +6,16 @@ const source = await readFile(new URL('../sync.js', import.meta.url), 'utf8');
 const canonical = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x)
   ? Object.fromEntries(Object.keys(x).sort().map(k => [k, x[k]])) : x);
 const tick = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
-async function fixture(shared = true, hasAccess = true, expired = false) {
+async function fixture(shared = true, hasAccess = true, expired = false, blocked = false, recoveryMode = false) {
   const S = { baby: { name: '아기' }, items: {}, gaps: {}, events: [{ id: 'old', type: 'sleep', start: 1, end: null }] };
   const meta = canonical({ baby: S.baby, items: S.items, gaps: S.gaps });
   const saved = shared ? { fid: 'AAAAAAAAAA', cursor: 1000000, synced: { old: canonical(S.events[0]) }, meta } : {};
   const values = new Map([['babylog-sync-v1', JSON.stringify(saved)]]), timers = new Map();
   const snapshots = [], commits = [], notifications = [], observations = [], joins = [], pulls = [], transactions = [];
   const serverEvents = new Map([['old', {...S.events[0]}]]);
-  const app = { state: S, refresh() {}, applyRemote: f => f(S), toast() {} };
+  if (blocked) S.events = [];
+  const app = { state: S, writesBlocked: blocked, canRecoverFamily: recoveryMode, refresh() {}, applyRemote: f => f(S), toast() {},
+    restoreFamily(restored) { Object.assign(S, restored); this.writesBlocked = false; this.canRecoverFamily = false; return true; } };
   const F = { Timestamp: { fromMillis: n => n }, serverTimestamp: () => 'SERVER',
     collection: (...args) => args.slice(1).join('/'), doc: (...args) => args.slice(1).join('/'),
     where: (...args) => args, orderBy: v => v, query: (...args) => args,
@@ -22,7 +24,10 @@ async function fixture(shared = true, hasAccess = true, expired = false) {
       snapshots.push({ target, cb, error, options: args.length === 3 ? args[0] : {} });
       return () => {};
     },
-    async getDocFromServer() { if (!hasAccess) throw { code: 'permission-denied' }; },
+    async getDocFromServer() {
+      if (!hasAccess) throw { code: 'permission-denied' };
+      return { data: () => ({ meta: JSON.parse(meta) }) };
+    },
     getDocsFromServer() { return new Promise(resolve => pulls.push(resolve)); },
     async runTransaction(db, save) {
       const writes = [];
@@ -64,6 +69,27 @@ async function fixture(shared = true, hasAccess = true, expired = false) {
     usage: () => context.window.BabySync.usage(),
     async save() { context.window.BabySync.local(S); for (const [id, f] of [...timers]) { timers.delete(id); f(); } await tick(); } };
 }
+test('unreadable local records cannot become family tombstones at startup or on save', async () => {
+  const f = await fixture(true, true, false, true);
+  await f.save();
+  assert.equal(f.commits.length, 0);
+  assert.equal(f.snapshots.length, 0);
+  assert.equal(await f.syncNow(), false);
+});
+
+test('a known family restores from server reads without uploads or membership changes', async () => {
+  const f = await fixture(true, true, false, true, true);
+  assert.equal(f.pulls.length, 1);
+  assert.equal(f.snapshots.length, 0);
+  f.readRecords([{ id: 'old', type: 'sleep', start: 1, end: null }, { id: 'deleted', del: true }]);
+  await tick();
+  assert.equal(f.S.onboarded, true);
+  assert.deepEqual(Array.from(f.S.events, ev => ev.id), ['old']);
+  assert.equal(f.status().state, 'on');
+  assert.equal(f.commits.length, 0);
+  assert.equal(f.transactions.length, 0);
+  assert.equal(f.joins.length, 0);
+});
 test('401 changed records notify once only after both batches succeed', async () => {
   const f = await fixture();
   for (let i = 0; i < 401; i++) f.S.events.push({ id: 'e' + i, type: 'diaper', start: i + 10 });

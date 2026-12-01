@@ -4,7 +4,7 @@ import WidgetKit
 
 // 웹앱을 띄우는 화면. 갤럭시 앱 MainActivity와 같은 역할.
 // 웹앱은 고치지 않고, 웹앱이 이미 가진 연결점(window.BabyApp 등)만 씀.
-class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
+class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKDownloadDelegate {
     static let startURL = URL(string: "https://leecornell0131-ux.github.io/babylog/")!
     static let host = "leecornell0131-ux.github.io"
 
@@ -40,6 +40,7 @@ class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, W
         // 기록(localStorage)이 앱을 껐다 켜도 남게 기본 저장소를 씀 (앱을 지우면 같이 지워짐)
         config.websiteDataStore = .default()
         config.userContentController.add(self, name: "babyNative")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "babyRecovery")
         config.userContentController.addUserScript(WKUserScript(source: Self.shim, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         if let f = Bundle.main.url(forResource: "bridge", withExtension: "js"), let js = try? String(contentsOf: f, encoding: .utf8) {
             let guarded = "if (location.host === '\(Self.host)') {\n" + js + "\n}"
@@ -220,6 +221,22 @@ class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, W
     }
 
     // MARK: 오프라인 화면의 "다시 열기"
+
+    func userContentController(_ uc: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        let origin = message.frameInfo.securityOrigin
+        guard message.name == "babyRecovery", message.frameInfo.isMainFrame,
+              origin.protocol == "https", origin.host == Self.host,
+              let path = message.frameInfo.request.url?.path,
+              path == "/babylog" || path == "/babylog/" || path == "/babylog/index.html",
+              let body = message.body as? [String: Any], let operation = body["op"] as? String else {
+            replyHandler(nil, "Recovery unavailable")
+            return
+        }
+        RecordRecovery.handle(operation: operation, data: body["data"] as? String) { reply in
+            replyHandler(reply, nil)
+        }
+    }
 
     func userContentController(_ uc: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.body as? String == "reload" {
