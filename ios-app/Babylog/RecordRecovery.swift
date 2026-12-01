@@ -17,7 +17,9 @@ enum RecordRecovery {
 
     private static func request(operation: String, data: String?) throws -> [String: Any] {
         let files = FileManager.default
-        let support = try files.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+        guard let support = files.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return ["ok": false]
+        }
         var directory = support.appendingPathComponent("BabyNoteRecovery", isDirectory: true)
         let latest = directory.appendingPathComponent("latest.json")
         let previous = directory.appendingPathComponent("previous.json")
@@ -29,7 +31,9 @@ enum RecordRecovery {
                     if valid(bytes), let text = String(data: bytes, encoding: .utf8) { return ["ok": true, "data": text] }
                     damaged = true
                 } catch let error as NSError {
-                    if error.domain != NSCocoaErrorDomain || error.code != CocoaError.fileReadNoSuchFile.rawValue { damaged = true }
+                    let missing = error.domain == NSCocoaErrorDomain
+                        && [CocoaError.fileReadNoSuchFile.rawValue, CocoaError.fileNoSuchFile.rawValue].contains(error.code)
+                    if !missing { damaged = true }
                 }
             }
             return ["ok": !damaged]
