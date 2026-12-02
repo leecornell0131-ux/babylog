@@ -273,7 +273,7 @@ body.nodock .dock{display:none}
 
 <script>
 (function(){
-const VERSION='0.3.70';
+const VERSION='0.3.71';
 const MIN=60000, H=60*MIN, DAY=24*H, GAP_MIN=4*H, MONTH_D=30.4375;
 const KEY='babylog-v1';
 const $=s=>document.querySelector(s);
@@ -1793,7 +1793,12 @@ function otherPreview(j){
   <p class="small muted" style="margin:0">합친 뒤에도 기록을 눌러 고치거나 지울 수 있어요. 가져온 기록에는 "${esc(r.source||'가져옴')}" 표시가 붙어요.</p>
   <div class="row"><button class="btn ghost" style="flex:1" type="button" id="opNo">취소</button><button class="btn" style="flex:1" type="button" id="opOk" ${ev.length?'':'disabled'}>합치기</button></div>`,()=>{
     $('#opNo').onclick=closeSheet;
-    $('#opOk').onclick=()=>{ ev.forEach(x=>{ x.by=DEVICE; S.events.push(x) });
+    $('#opOk').onclick=()=>{ ev.forEach(x=>{ x.by=DEVICE });
+      // 복구 화면에서 가져오면 백업 복원과 같은 길로: 복구 화면을 닫고, 가족 연결이 있으면 서버와 먼저 대조하도록 표시를 남김
+      if(recovery){ closeSheet(true);
+        if(!restoreRecords({...emptyState(),baby:{...emptyBaby(),...(r.baby||{})},events:ev,onboarded:true,sample:false})) return toast('저장 공간에 쓰지 못했어요. 백업 파일을 저장해 두세요');
+        toast('기록 '+ev.length+'개를 가져왔어요'); return }
+      ev.forEach(x=>S.events.push(x));
       if(r.baby) Object.keys(r.baby).forEach(k=>{ if(S.baby[k]===''||S.baby[k]==null) S.baby[k]=r.baby[k] });
       if(!S.onboarded||S.sample){ if(S.sample) S={...emptyState(),baby:{...emptyBaby(),...(r.baby||{})},events:ev}; S.onboarded=true; S.sample=false; view.tab='today'; view.day=dayStart(Date.now()) }
       commit('기록 '+ev.length+'개를 가져왔어요');
