@@ -33,7 +33,13 @@
   // AI가 조금 다르게 적어도 받아 주는 별칭
   const ALIAS = { '모유': '모유 왼쪽', '모유(왼쪽)': '모유 왼쪽', '모유(오른쪽)': '모유 오른쪽', '유축': '유축 수유', '유축수유': '유축 수유',
     '잠': '수면', '낮잠': '수면', '밤잠': '수면', '기저귀 소변': '소변', '기저귀 대변': '대변', '소변 대변': '소변+대변', '소변+대변 둘 다': '소변+대변', '둘 다': '소변+대변',
-    '키·몸무게': '성장', '몸무게': '성장', '키': '성장', '물': '물·음료', '음료': '물·음료', '기침': '기침·콧물', '콧물': '기침·콧물', '발진': '발진·피부' };
+    '키·몸무게': '성장', '몸무게': '성장', '키': '성장', '물': '물·음료', '음료': '물·음료', '기침': '기침·콧물', '콧물': '기침·콧물', '발진': '발진·피부',
+    '열': '체온', '발열': '체온', '해열제': '약', '접종': '예방접종', '백신': '예방접종', '병원 진료': '병원', '진료': '병원' };
+  // 예방접종 이름 (index.html VAC_NAME과 같은 코드). AI가 vaccine·dose를 주면 접종표가 바로 알아보게 vac·dose도 붙임
+  const VACS = { 'B형간염': 'hepb', 'BCG(결핵)': 'bcg', 'BCG': 'bcg', '결핵': 'bcg', 'DTaP': 'dtap', '폴리오': 'ipv', 'Hib': 'hib', '폐렴구균': 'pcv',
+    '로타바이러스': 'rv', '로타': 'rv', '수막구균': 'men', '인플루엔자': 'flu', '독감': 'flu', 'MMR': 'mmr', '수두': 'var', 'A형간염': 'hepa', '일본뇌염': 'je', 'Tdap': 'tdap', 'HPV': 'hpv' };
+  // 날짜만 있는 기록(예방접종도우미 접종 내역처럼)을 받아 주는 종류. 시각은 낮 12시로 두고 대략 표시
+  const DATE_ONLY = new Set(['vaccine', 'hospital', 'med']);
   // 특이사항 태그 (index.html TAGS와 같은 코드)
   const TAGS = {
     feed: { '게움': 'spit', '토함': 'vomit', '남김': 'left', '거부': 'refuse', '보챔': 'fuss', '먹다 잠듦': 'asleep' },
@@ -69,7 +75,7 @@
     const birth = (opts.birth || (j.baby && j.baby.birth) || '').match(/^\d{4}-\d{2}-\d{2}$/) ? new Date((opts.birth || j.baby.birth) + 'T00:00:00').getTime() : null;
     const seen = new Set((opts.existing || []).map(e => e.id));
     // 이미 기록한 것과 같은 종류가 2분 안에 있으면 같은 기록으로 봄 (두 앱에 같이 기록한 날)
-    const near = {}; (opts.existing || []).forEach(e => { const k = e.type + '|' + (e.sub || ''); (near[k] = near[k] || []).push(e.start); });
+    const near = {}; (opts.existing || []).forEach(e => { const k = e.type + '|' + (e.sub || '') + (e.sub === 'vaccine' ? '|' + (e.note || '').replace(/\s/g, '') : ''); (near[k] = near[k] || []).push(e.start); });
     const events = [], skipped = [], warned = [];
     const skip = (n, reason) => skipped.push({ n, reason });
     recs.forEach((r, i) => {
@@ -77,7 +83,9 @@
       if (!r || typeof r !== 'object') return skip(n, '읽을 수 없는 줄');
       let kind = String(r.kind || '').trim(); kind = KINDS[kind] ? kind : ALIAS[kind] || ALIAS[kind.replace(/\s/g, '')] || kind;
       const k = KINDS[kind]; if (!k) return skip(n, '모르는 항목: ' + (r.kind || '(없음)'));
-      const start = parseTime(r.time); if (start == null) return skip(n, '시각을 읽지 못함: ' + (r.time || '(없음)'));
+      let start = parseTime(r.time), dateOnly = false;
+      if (start == null && DATE_ONLY.has(k.sub) && typeof r.time === 'string' && /^\s*\d{4}[-./]\d{1,2}[-./]\d{1,2}\s*$/.test(r.time)) { start = parseTime(r.time.trim() + ' 12:00'); dateOnly = start != null; }
+      if (start == null) return skip(n, '시각을 읽지 못함: ' + (r.time || '(없음)'));
       if (start > now + 5 * MIN) return skip(n, '미래 시각');
       if (birth && start < birth - DAY) return skip(n, '태어나기 전 시각');
       const e = { type: k.type, start };
@@ -104,15 +112,25 @@
       }
       const tg = e.type === 'feed' ? TAGS.feed : e.type === 'diaper' && e.sub !== 'pee' ? TAGS.poo : null;
       if (tg && Array.isArray(r.tags)) { const t = [...new Set(r.tags.map(x => tg[String(x).trim()]).filter(Boolean))]; if (t.length) e.tags = t; }
-      const note = typeof r.note === 'string' ? r.note.trim().slice(0, 200) : '';
+      let note = typeof r.note === 'string' ? r.note.trim().slice(0, 200) : '';
+      if (k.sub === 'vaccine') {
+        // "vaccine":"폐렴구균","dose":2 → 메모 "폐렴구균 2차" (접종표가 메모 글자로 백신·차수를 찾음)
+        const vn = typeof r.vaccine === 'string' ? r.vaccine.trim().slice(0, 40) : '', dose = num(r.dose), id = VACS[vn] || VACS[vn.replace(/\s/g, '')];
+        const label = vn ? vn + (dose && dose < 10 && id !== 'bcg' ? ' ' + Math.round(dose) + '차' : '') : '';
+        if (label && !note.includes(label)) note = (label + (note ? ' · ' + note : '')).slice(0, 200);
+        if (id && dose && dose < 10 && note === label) { e.vac = id; if (id !== 'bcg') e.dose = Math.round(dose); }
+        if (!note) return skip(n, '접종 이름 없음');
+      }
       if (note) e.note = note;
-      e.id = 'imp-' + hash([e.type, e.sub || '', e.start, e.end || '', e.ml || e.min || e.val || e.kg || ''].join('|'));
+      // 같은 날 여러 접종을 맞으면 시각이 같으므로 접종은 이름까지 넣어 구분
+      e.id = 'imp-' + hash([e.type, e.sub || '', e.start, e.end || '', e.ml || e.min || e.val || e.kg || ''].join('|') + (k.sub === 'vaccine' ? '|' + note : ''));
       if (seen.has(e.id)) return skip(n, '이미 있는 기록');
-      const nk = e.type + '|' + (e.sub || '');
-      if (e.type !== 'growth' && (near[nk] || []).some(t => Math.abs(t - start) <= 2 * MIN)) return skip(n, '이미 비슷한 기록 있음');
+      // 접종은 같은 이름이 하루 안에 있으면 같은 기록으로 봄 (날짜만 있는 기록은 낮 12시로 들어오므로)
+      const nk = e.type + '|' + (e.sub || '') + (k.sub === 'vaccine' ? '|' + note.replace(/\s/g, '') : ''), gap = k.sub === 'vaccine' ? DAY - 1 : 2 * MIN;
+      if (e.type !== 'growth' && (near[nk] || []).some(t => Math.abs(t - start) <= gap)) return skip(n, '이미 비슷한 기록 있음');
       seen.add(e.id); (near[nk] = near[nk] || []).push(start);
       e.src = 'import'; if (source) e.from = source;
-      if (r.approx === true) e.approx = true;
+      if (r.approx === true || dateOnly) e.approx = true;
       events.push(e);
     });
     let baby = null;
@@ -134,7 +152,10 @@
 "records":[
 {"time":"2026-10-21 14:30","kind":"분유","amount":120},
 {"time":"2026-10-21 15:10","end":"2026-10-21 16:40","kind":"수면"},
-{"time":"2026-10-21 17:00","kind":"대변","tags":["묽은 변"],"note":"원래 앱의 메모"}
+{"time":"2026-10-21 17:00","kind":"대변","tags":["묽은 변"],"note":"원래 앱의 메모"},
+{"time":"2026-10-22 02:10","kind":"체온","amount":38.2},
+{"time":"2026-10-22 02:15","kind":"약","note":"해열제 챔프 5ml"},
+{"time":"2026-08-26","kind":"예방접종","vaccine":"폐렴구균","dose":1,"note":"프리베나13"}
 ]}
 
 [kind는 아래 이름 중 하나만]
@@ -145,6 +166,8 @@ ${amt}
 2. 모유를 양쪽 다 먹였으면 "모유 왼쪽"과 "모유 오른쪽" 두 줄로 나누고 amount에 각각 분을 쓰세요. 어느 쪽인지 모르면 "모유 왼쪽"으로 하고 note에 "쪽 모름"이라고 쓰세요.
 3. 기저귀에 소변·대변이 같이 있으면 "소변+대변" 한 줄로 쓰세요.
 4. tags는 아는 경우만. 수유: 게움, 토함, 남김, 거부, 보챔, 먹다 잠듦 / 대변: 묽은 변, 단단한 변, 시큼한 냄새, 초록색, 점액·거품, 피 섞임, 흰색·회색. 이 외의 상태나 위 목록에 없는 기록 종류는 "메모" 또는 note에 원문 그대로 쓰세요.
+4-1. 열·예방접종 기록도 빠짐없이 옮겨 주세요. 체온은 "체온"(amount = ℃ 숫자만), 해열제·약은 "약"(note에 약 이름·양), 진료는 "병원"(note에 병원·진단).
+4-2. 예방접종은 맞은 백신마다 한 줄씩 "예방접종"으로 쓰고 vaccine에 아래 이름 중 하나, dose에 차수 숫자를 쓰세요: B형간염, BCG(결핵), DTaP, 폴리오, Hib, 폐렴구균, 로타바이러스, 수막구균, 인플루엔자, MMR, 수두, A형간염, 일본뇌염, Tdap, HPV. 혼합 백신(5가·6가·4가, 예: 펜탁심·헥사심·인판릭스헥사·테트락심)은 vaccine에 "5가 혼합"처럼 그대로 쓰고 dose에 차수, note에 제품 이름을 쓰세요. 질병관리청 "예방접종도우미"의 접종 내역 캡처나 예방접종증명서 PDF처럼 날짜만 있으면 time에 "YYYY-MM-DD"만 쓰세요.
 5. 숫자를 지어내지 마세요. 모르는 값은 빼고, 원래 기록에 없는 줄을 만들지 마세요. 아기 이름은 넣지 마세요.
 5-1. 원래 파일이 그래프 리포트라 시각이 글자로 없고 점·막대 위치로만 보이면(예: 삐요로그 PDF), 거절하지 말고 그 점이 있는 칸의 가운데 시각을 쓰고 그 줄에 "approx":true를 붙이세요 (예: 한 칸이 1시간이고 14시 칸에 점이 있으면 "14:30"). 양(ml)이 날마다 아래에서 위로 쌓인 막대로만 있으면 아래쪽부터 그날 시각 순서로 짝지으세요. 시각을 위치로도 알 수 없는 기록(하루 합계·횟수만 있는 것)은 빼고, 마지막 한 줄에 무엇을 뺐는지 알려 주세요.
 6. 답에는 JSON만, records는 한 줄에 기록 하나씩 쓰세요.
