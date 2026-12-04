@@ -823,5 +823,11 @@
   "복원한 기록을 저장하지 못했어요. 다시 시도해 주세요": "Could not save the restored records. Please try again",
   "가족의 아기 정보를 읽지 못했어요": "Could not read the shared baby profile",
   "복구한 기록을 이 휴대폰에 저장하지 못했어요": "Could not save the recovered records to this phone",
-  "가족 기록을 복원했어요": "Restored family records"
+  "가족 기록을 복원했어요": "Restored family records",
+ "🥣 이유식, 더 빨리 기록하세요": "🥣 Log solids faster",
+ "수유 버튼을 꾹 누르고 있으면 이유식을 바로 고를 수 있어요.": "Press and hold the Feed button to pick Solids right away.",
+ "더보기까지 가지 않아도 돼요.": "No need to go to More.",
+ "지금 해 보기": "Try it now",
+ "알겠어요": "Got it",
+ "안내: 수유 꾹 → 이유식": "Tip: hold Feed → Solids"
 }

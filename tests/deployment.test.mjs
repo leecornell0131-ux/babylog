@@ -14,3 +14,13 @@ test('deployment tests and D1 migration precede the Worker deployment on main on
   assert.ok(s.indexOf('d1 migrations apply DB --remote') < s.indexOf('wrangler@4.151.2 deploy'));
   assert.match(s, /set -euo pipefail/);
 });
+// PR #82 검토에서 잡힘: 한 줄 주석 뒤에 붙은 기록 버튼 연결이 같이 주석이 되어 기저귀·수면·더보기 버튼이 안 눌렸음
+test('record dock buttons are wired outside any line comment', async () => {
+  const lines = (await read('index.html')).split('\n');
+  for (const id of ['bFeed', 'bDiaper', 'bSleep', 'bMore']) {
+    const line = lines.find(l => l.includes(`$('#${id}').onclick=`));
+    assert.ok(line, id);
+    const before = line.slice(0, line.indexOf(`$('#${id}').onclick=`));
+    assert.ok(!before.includes('//'), `${id} 버튼 연결이 주석 안에 있음`);
+  }
+});

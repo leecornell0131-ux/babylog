@@ -147,6 +147,18 @@ body:has(#sheetRoot .sheetwrap) .adprev{display:none}
 .rec .more{background:var(--card);color:var(--fg);border:1px solid var(--line)}
 .rec button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
 .rec .feed.pressing{transform:scale(.95);transition:transform .45s}
+/* 생후 150일: 수유 버튼 꾹 → 이유식 안내 (한 번만) */
+.coach{position:fixed;inset:0;z-index:60;animation:coachIn .25s ease-out}
+.coach .hole{position:fixed;border-radius:16px;box-shadow:0 0 0 9999px rgba(10,12,20,.62);pointer-events:none}
+.coach .hole::after{content:"";position:absolute;inset:-6px;border-radius:20px;border:3px solid #fff;animation:coachRing 1.6s ease-in-out infinite}
+.coach .finger{position:fixed;font-size:34px;pointer-events:none;animation:coachPress 1.6s ease-in-out infinite;filter:drop-shadow(0 2px 4px rgba(0,0,0,.4))}
+.coach .bubble{position:fixed;left:16px;right:16px;max-width:400px;margin:0 auto;background:var(--card);color:var(--fg);border-radius:18px;padding:16px 18px;box-shadow:0 10px 30px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:8px}
+.coach .bubble::after{content:"";position:absolute;bottom:-9px;left:var(--ax,50%);width:18px;height:18px;margin-left:-9px;background:var(--card);transform:rotate(45deg)}
+.coach .bubble h3{margin:0;font-size:17px}.coach .bubble p{margin:0;font-size:15px;line-height:1.45}
+@keyframes coachIn{from{opacity:0}to{opacity:1}}
+@keyframes coachRing{0%,100%{transform:scale(1);opacity:.9}50%{transform:scale(1.06);opacity:.35}}
+@keyframes coachPress{0%,15%{transform:translateY(-8px)}35%,75%{transform:translateY(4px) scale(.92)}100%{transform:translateY(-8px)}}
+@media (prefers-reduced-motion:reduce){.coach,.coach .hole::after,.coach .finger{animation:none}}
 :root[data-theme="dark"] .rec button:not(.more){color:#12161C}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .rec button:not(.more){color:#12161C}}
 .dtypes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -273,7 +285,7 @@ body.nodock .dock{display:none}
 
 <script>
 (function(){
-const VERSION='0.3.71';
+const VERSION='0.3.72';
 const MIN=60000, H=60*MIN, DAY=24*H, GAP_MIN=4*H, MONTH_D=30.4375;
 const KEY='babylog-v1';
 const $=s=>document.querySelector(s);
@@ -1472,7 +1484,7 @@ function render(){
   const ls=liveSleep(); $('#bSleep').textContent=ls?'깼어요':'수면'; $('#bSleep').classList.toggle('awake',!!ls);
   const lfd=liveFeed(); $('#bFeed').textContent=lfd?'수유 끝':'수유'; $('#bFeed').classList.toggle('live',!!lfd);
   $('#bFeed').hidden=!S.items.feed; $('#bSleep').hidden=!S.items.sleep; $('#bDiaper').hidden=!S.items.diaper;
-  fitBar();
+  fitBar(); maybeSolidTip();
   // 최신이 아래일 때: 앱을 열거나 오늘 탭으로 올 때 한 번만 최신 기록이 보이게 내림
   if(view.scrollLatest&&view.tab==='today'){ view.scrollLatest=false; const it=view.order==='asc'&&view.day===dayStart(Date.now())&&$('#app .list>*:last-child'); if(it) requestAnimationFrame(()=>{ const dk=$('.dock'), gap=innerHeight-(dk&&!document.body.classList.contains('nodock')?dk.offsetHeight:0)-12, r=it.getBoundingClientRect(); if(r.bottom>gap) scrollBy(0,r.bottom-gap) }) }
 }
@@ -1834,14 +1846,39 @@ function feedPick(){
 const feedHold={t:0,fired:false,x:0,y:0};
 (()=>{ const b=$('#bFeed'), stop=()=>{ clearTimeout(feedHold.t); feedHold.t=0; b.classList.remove('pressing') };
   b.addEventListener('pointerdown',e=>{ if(e.button>0) return; feedHold.fired=false; feedHold.x=e.clientX; feedHold.y=e.clientY; b.classList.add('pressing');
-    feedHold.t=setTimeout(()=>{ stop(); feedHold.fired=true; try{ navigator.vibrate&&navigator.vibrate(15) }catch(_){} dayGuard(feedPick)() },500) });
+    feedHold.t=setTimeout(()=>{ stop(); feedHold.fired=true; pref('tip-solid','1'); try{ navigator.vibrate&&navigator.vibrate(15) }catch(_){} dayGuard(feedPick)() },500) });
   b.addEventListener('pointermove',e=>{ if(feedHold.t&&Math.hypot(e.clientX-feedHold.x,e.clientY-feedHold.y)>10) stop() });
   ['pointerup','pointercancel','pointerleave'].forEach(n=>b.addEventListener(n,stop));
-  b.addEventListener('contextmenu',e=>e.preventDefault()) })(); $('#bDiaper').onclick=dayGuard(diaperSheet); $('#bSleep').onclick=dayGuard(sleepAction,()=>!!liveSleep()); $('#bMore').onclick=dayGuard(moreSheet);
+  b.addEventListener('contextmenu',e=>e.preventDefault()) })();
+// 생후 150일이 넘으면 한 번만: "수유 버튼을 꾹 누르면 이유식을 바로 고를 수 있어요" 안내 (기기마다 한 번, 이미 꾹 눌러 본 사람은 안 뜸)
+const SOLID_TIP_DAYS=150;
+function solidTipDue(){ const a=ageDays(Date.now());
+  return S.onboarded&&!S.sample&&!recovery&&S.items.feed&&view.tab==='today'&&a!==null&&a>=SOLID_TIP_DAYS&&!pref('tip-solid')&&!$('#sw')&&!$('#coach') }
+function solidTipDone(){ pref('tip-solid','1'); const c=$('#coach'); if(c) c.remove() }
+function showSolidTip(){
+  const b=$('#bFeed'); if(!solidTipDue()||!b||b.hidden) return; const r=b.getBoundingClientRect(); if(!r.width) return;
+  const el=document.createElement('div'); el.className='coach'; el.id='coach'; el.setAttribute('role','dialog'); el.setAttribute('aria-modal','true'); el.setAttribute('aria-labelledby','coachT');
+  el.innerHTML=`<div class="hole" style="left:${r.left-4}px;top:${r.top-4}px;width:${r.width+8}px;height:${r.height+8}px"></div>
+  <div class="finger" style="left:${r.right-34}px;top:${r.bottom-30}px">👆</div>
+  <div class="bubble" style="bottom:${innerHeight-r.top+18}px">
+    <h3 id="coachT">🥣 이유식, 더 빨리 기록하세요</h3>
+    <p>수유 버튼을 꾹 누르고 있으면 이유식을 바로 고를 수 있어요.</p><p class="small muted">더보기까지 가지 않아도 돼요.</p>
+    <div class="row" style="gap:8px;justify-content:flex-end;margin-top:4px"><button class="btn ghost" type="button" id="coachTry">지금 해 보기</button><button class="btn" type="button" id="coachOk">알겠어요</button></div>
+  </div>`;
+  document.body.appendChild(el);
+  const bub=el.querySelector('.bubble'), bl=bub.getBoundingClientRect().left; bub.style.setProperty('--ax',Math.max(24,Math.min(bub.offsetWidth-24,r.left+r.width/2-bl))+'px');
+  el.addEventListener('click',e=>{ if(!e.target.closest('.bubble')) solidTipDone() });
+  $('#coachOk').onclick=solidTipDone;
+  $('#coachTry').onclick=()=>{ solidTipDone(); dayGuard(feedPick)() };
+  $('#coachOk').focus({preventScroll:true}); jNote('안내: 수유 꾹 → 이유식');
+}
+let solidTipT=0; function maybeSolidTip(){ if(solidTipT||!solidTipDue()) return; solidTipT=setTimeout(()=>{ solidTipT=0; showSolidTip() },900) }
+addEventListener('resize',()=>{ const c=$('#coach'); if(c){ c.remove(); maybeSolidTip() } }); // 화면을 돌리면 강조 위치를 다시 잡음
+$('#bDiaper').onclick=dayGuard(diaperSheet); $('#bSleep').onclick=dayGuard(sleepAction,()=>!!liveSleep()); $('#bMore').onclick=dayGuard(moreSheet);
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]'); if(!b) return; view.tab=b.dataset.tab; if(view.tab==='today'){ view.day=dayStart(Date.now()); view.scrollLatest=true } if(view.tab==='week') view.weekOff=0; if(view.tab==='settings') view.setCat=null;
   if(view.tab==='growth'){ const f=lastOf(x=>x.type==='etc'&&x.sub==='temp'&&x.val); if(f&&f.val>=38&&Date.now()-f.start<12*H) view.gsub='fever' }
   pref('tab',JSON.stringify({tab:view.tab})); render(); window.scrollTo(0,0)});
-document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&$('#sw')) closeSheet() });
+document.addEventListener('keydown',e=>{ if(e.key!=='Escape') return; if($('#coach')) solidTipDone(); else if($('#sw')) closeSheet() });
 // 수면 카드 (?) 말풍선: 누르면 열고, 아무 데나 누르면 닫음
 document.addEventListener('click',e=>{ const q=e.target.closest('[data-popfor]'), open=[...document.querySelectorAll('#app .refpop:not([hidden])')];
   if(!e.target.closest('.refpop')) open.forEach(p=>p.hidden=true);
