@@ -285,7 +285,7 @@ body.nodock .dock{display:none}
 
 <script>
 (function(){
-const VERSION='0.3.72';
+const VERSION='0.3.73';
 const MIN=60000, H=60*MIN, DAY=24*H, GAP_MIN=4*H, MONTH_D=30.4375;
 const KEY='babylog-v1';
 const $=s=>document.querySelector(s);
@@ -1778,7 +1778,7 @@ $('#importFile').addEventListener('change',async e=>{
 function otherAppSheet(){
   openSheet(`<h2>다른 앱 기록 가져오기</h2>
   <p class="small muted" style="margin:0">삐요로그·베이비타임 같은 다른 육아 앱에서 내보낸 기록을 ChatGPT·Claude 같은 AI가 베이비노트 양식으로 바꿔 줘요. 앱마다 양식이 달라도 괜찮아요.</p>
-  <ol class="small" style="margin:0;padding-left:20px;line-height:1.7"><li>아래 <b>AI용 부탁 글 복사</b>를 눌러요</li><li>AI 앱에 붙여넣고, 다른 앱에서 내보낸 파일(PDF·CSV·엑셀·캡처)도 같이 올려요</li><li>AI가 준 답을 아래 칸에 붙여넣거나, 파일로 받았으면 <b>파일 고르기</b></li></ol>
+  <ol class="small" style="margin:0;padding-left:20px;line-height:1.7"><li>아래 <b>AI용 부탁 글 복사</b>를 눌러요</li><li>AI 앱에 붙여넣고, 다른 앱에서 내보낸 파일(PDF·CSV·엑셀·캡처)도 같이 올려요</li><li>열·예방접종 기록도 함께 옮겨져요. 접종은 질병관리청 <b>예방접종도우미</b> 앱의 접종 내역 캡처나 예방접종증명서 PDF를 올려도 돼요</li><li>AI가 준 답을 아래 칸에 붙여넣거나, 파일로 받았으면 <b>파일 고르기</b></li></ol>
   <button class="btn full" type="button" id="oaCopy">AI용 부탁 글 복사</button>
   <textarea id="oaText" rows="5" placeholder="AI가 준 답을 여기에 붙여넣기" style="font-size:14px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:10px;font-family:var(--mono);resize:vertical"></textarea>
   <div class="row"><button class="btn ghost" style="flex:1" type="button" id="oaFile">파일 고르기</button><button class="btn" style="flex:1" type="button" id="oaGo">확인하기</button></div>
@@ -1792,7 +1792,7 @@ function otherAppSheet(){
 }
 function otherPreview(j){
   let r; try{ r=BabyImport.convert(j,{existing:S.sample?[]:S.events,birth:S.sample?'':S.baby.birth}) }catch(e){ return toast(e.message||'읽지 못했어요') }
-  const ev=r.events, cnt={}; ev.forEach(x=>{ const n=x.type==='feed'?'수유':x.type==='sleep'?'수면':x.type==='diaper'?'기저귀':x.type==='growth'?'성장':'기타'; cnt[n]=(cnt[n]||0)+1 });
+  const ev=r.events, cnt={}; ev.forEach(x=>{ const n=x.type==='feed'?'수유':x.type==='sleep'?'수면':x.type==='diaper'?'기저귀':x.type==='growth'?'성장':x.sub==='temp'?'체온':x.sub==='vaccine'?'예방접종':'기타'; cnt[n]=(cnt[n]||0)+1 });
   const why={}; r.skipped.forEach(s=>{ const k=s.reason.replace(/:.*/,''); why[k]=(why[k]||0)+1 });
   const from=ev.length?Math.min(...ev.map(x=>x.start)):0, to=ev.length?Math.max(...ev.map(x=>x.start)):0;
   openSheet(`<h2>가져올 기록 확인</h2>

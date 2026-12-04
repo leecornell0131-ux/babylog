@@ -49,3 +49,28 @@ test('approximate times from graph reports are kept and counted',()=>{
   assert.equal(r.approx,1); assert.equal(r.events[0].approx,true); assert.equal(r.events[1].approx,undefined);
   assert.match(I.prompt(),/"approx":true/);
 });
+test('fever and vaccine records (예방접종도우미 date-only list) come in',()=>{
+  const r=I.convert({format:'babylog-import',v:1,records:[
+    {time:'2026-08-26',kind:'예방접종',vaccine:'폐렴구균',dose:1},
+    {time:'2026-08-26',kind:'예방접종',vaccine:'5가 혼합',dose:1,note:'펜탁심'},
+    {time:'2026-08-26',kind:'예방접종',vaccine:'로타바이러스',dose:1},
+    {time:'2026-08-27 02:10',kind:'열',amount:38.3},
+    {time:'2026-08-27 02:15',kind:'해열제',note:'챔프 5ml'},
+    {time:'2026-08-28',kind:'예방접종'}]},{now});
+  assert.equal(r.events.length,5); assert.equal(r.skipped[0].reason,'접종 이름 없음');
+  const [p,c,rv,t,m]=r.events;
+  assert.deepEqual([p.sub,p.note,p.vac,p.dose,p.start,p.approx],['vaccine','폐렴구균 1차','pcv',1,+new Date(2026,7,26,12),true]);
+  assert.equal(c.note,'5가 혼합 1차 · 펜탁심'); assert.equal(c.vac,undefined);
+  assert.equal(rv.vac,'rv'); assert.equal(new Set(r.events.map(e=>e.id)).size,5);
+  assert.deepEqual([t.sub,t.val],['temp',38.3]); assert.deepEqual([m.sub,m.note],['med','챔프 5ml']);
+  const again=I.convert({records:[{time:'2026-08-26',kind:'예방접종',vaccine:'폐렴구균',dose:1}]},{now,existing:[{id:'m',type:'etc',sub:'vaccine',start:+new Date(2026,7,26,9,30),note:'폐렴구균 1차'}]});
+  assert.equal(again.events.length,0);
+});
+test('prompt asks for fever and vaccine records',()=>{ const t=I.prompt(); assert.match(t,/예방접종도우미/); assert.match(t,/"vaccine":"폐렴구균"/); assert.match(t,/체온/) });
+test('vaccine with a product note still matches the same vaccine already logged; today date-only is not future',()=>{
+  const ex=[{id:'m',type:'etc',sub:'vaccine',start:+new Date(2026,7,26,12),note:'폐렴구균 1차'}];
+  const r=I.convert({records:[{time:'2026-08-26',kind:'예방접종',vaccine:'폐렴구균',dose:1,note:'프리베나13'},{time:'2026-08-26',kind:'예방접종',vaccine:'로타바이러스',dose:1,note:'로타릭스'}]},{now,existing:ex});
+  assert.equal(r.events.length,1); assert.equal(r.events[0].note,'로타바이러스 1차 · 로타릭스');
+  const morning=+new Date(2026,7,26,9,0), t=I.convert({records:[{time:'2026-08-26',kind:'예방접종',vaccine:'BCG(결핵)',dose:1}]},{now:morning});
+  assert.equal(t.events.length,1); assert.ok(t.events[0].start<=morning); assert.equal(new Date(t.events[0].start).getDate(),26);
+});
