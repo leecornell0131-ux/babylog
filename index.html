@@ -1873,7 +1873,8 @@ function showSolidTip(){
   $('#coachOk').focus({preventScroll:true}); jNote('안내: 수유 꾹 → 이유식');
 }
 let solidTipT=0; function maybeSolidTip(){ if(solidTipT||!solidTipDue()) return; solidTipT=setTimeout(()=>{ solidTipT=0; showSolidTip() },900) }
-addEventListener('resize',()=>{ const c=$('#coach'); if(c){ c.remove(); maybeSolidTip() } }); // 화면을 돌리면 강조 위치를 다시 잡음 $('#bDiaper').onclick=dayGuard(diaperSheet); $('#bSleep').onclick=dayGuard(sleepAction,()=>!!liveSleep()); $('#bMore').onclick=dayGuard(moreSheet);
+addEventListener('resize',()=>{ const c=$('#coach'); if(c){ c.remove(); maybeSolidTip() } }); // 화면을 돌리면 강조 위치를 다시 잡음
+$('#bDiaper').onclick=dayGuard(diaperSheet); $('#bSleep').onclick=dayGuard(sleepAction,()=>!!liveSleep()); $('#bMore').onclick=dayGuard(moreSheet);
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]'); if(!b) return; view.tab=b.dataset.tab; if(view.tab==='today'){ view.day=dayStart(Date.now()); view.scrollLatest=true } if(view.tab==='week') view.weekOff=0; if(view.tab==='settings') view.setCat=null;
   if(view.tab==='growth'){ const f=lastOf(x=>x.type==='etc'&&x.sub==='temp'&&x.val); if(f&&f.val>=38&&Date.now()-f.start<12*H) view.gsub='fever' }
   pref('tab',JSON.stringify({tab:view.tab})); render(); window.scrollTo(0,0)});
