@@ -40,6 +40,8 @@
     '로타바이러스': 'rv', '로타': 'rv', '수막구균': 'men', '인플루엔자': 'flu', '독감': 'flu', 'MMR': 'mmr', '수두': 'var', 'A형간염': 'hepa', '일본뇌염': 'je', 'Tdap': 'tdap', 'HPV': 'hpv' };
   // 날짜만 있는 기록(예방접종도우미 접종 내역처럼)을 받아 주는 종류. 시각은 낮 12시로 두고 대략 표시
   const DATE_ONLY = new Set(['vaccine', 'hospital', 'med']);
+  // 접종이 같은지 볼 때는 "폐렴구균 1차 · 프리베나13"의 앞부분(백신·차수)만 비교
+  const vacKey = note => String(note || '').split(' · ')[0].replace(/\s/g, '');
   // 특이사항 태그 (index.html TAGS와 같은 코드)
   const TAGS = {
     feed: { '게움': 'spit', '토함': 'vomit', '남김': 'left', '거부': 'refuse', '보챔': 'fuss', '먹다 잠듦': 'asleep' },
@@ -75,7 +77,7 @@
     const birth = (opts.birth || (j.baby && j.baby.birth) || '').match(/^\d{4}-\d{2}-\d{2}$/) ? new Date((opts.birth || j.baby.birth) + 'T00:00:00').getTime() : null;
     const seen = new Set((opts.existing || []).map(e => e.id));
     // 이미 기록한 것과 같은 종류가 2분 안에 있으면 같은 기록으로 봄 (두 앱에 같이 기록한 날)
-    const near = {}; (opts.existing || []).forEach(e => { const k = e.type + '|' + (e.sub || '') + (e.sub === 'vaccine' ? '|' + (e.note || '').replace(/\s/g, '') : ''); (near[k] = near[k] || []).push(e.start); });
+    const near = {}; (opts.existing || []).forEach(e => { const k = e.type + '|' + (e.sub || '') + (e.sub === 'vaccine' ? '|' + vacKey(e.note) : ''); (near[k] = near[k] || []).push(e.start); });
     const events = [], skipped = [], warned = [];
     const skip = (n, reason) => skipped.push({ n, reason });
     recs.forEach((r, i) => {
@@ -84,7 +86,7 @@
       let kind = String(r.kind || '').trim(); kind = KINDS[kind] ? kind : ALIAS[kind] || ALIAS[kind.replace(/\s/g, '')] || kind;
       const k = KINDS[kind]; if (!k) return skip(n, '모르는 항목: ' + (r.kind || '(없음)'));
       let start = parseTime(r.time), dateOnly = false;
-      if (start == null && DATE_ONLY.has(k.sub) && typeof r.time === 'string' && /^\s*\d{4}[-./]\d{1,2}[-./]\d{1,2}\s*$/.test(r.time)) { start = parseTime(r.time.trim() + ' 12:00'); dateOnly = start != null; }
+      if (start == null && DATE_ONLY.has(k.sub) && typeof r.time === 'string' && /^\s*\d{4}[-./]\d{1,2}[-./]\d{1,2}\s*$/.test(r.time)) { start = parseTime(r.time.trim() + ' 12:00'); dateOnly = start != null; if (dateOnly && start > now) start = Math.max(now - MIN, start - 12 * H); }
       if (start == null) return skip(n, '시각을 읽지 못함: ' + (r.time || '(없음)'));
       if (start > now + 5 * MIN) return skip(n, '미래 시각');
       if (birth && start < birth - DAY) return skip(n, '태어나기 전 시각');
@@ -123,10 +125,10 @@
       }
       if (note) e.note = note;
       // 같은 날 여러 접종을 맞으면 시각이 같으므로 접종은 이름까지 넣어 구분
-      e.id = 'imp-' + hash([e.type, e.sub || '', e.start, e.end || '', e.ml || e.min || e.val || e.kg || ''].join('|') + (k.sub === 'vaccine' ? '|' + note : ''));
+      e.id = 'imp-' + hash([e.type, e.sub || '', e.start, e.end || '', e.ml || e.min || e.val || e.kg || ''].join('|') + (k.sub === 'vaccine' ? '|' + vacKey(note) : ''));
       if (seen.has(e.id)) return skip(n, '이미 있는 기록');
       // 접종은 같은 이름이 하루 안에 있으면 같은 기록으로 봄 (날짜만 있는 기록은 낮 12시로 들어오므로)
-      const nk = e.type + '|' + (e.sub || '') + (k.sub === 'vaccine' ? '|' + note.replace(/\s/g, '') : ''), gap = k.sub === 'vaccine' ? DAY - 1 : 2 * MIN;
+      const nk = e.type + '|' + (e.sub || '') + (k.sub === 'vaccine' ? '|' + vacKey(note) : ''), gap = k.sub === 'vaccine' ? DAY - 1 : 2 * MIN;
       if (e.type !== 'growth' && (near[nk] || []).some(t => Math.abs(t - start) <= gap)) return skip(n, '이미 비슷한 기록 있음');
       seen.add(e.id); (near[nk] = near[nk] || []).push(start);
       e.src = 'import'; if (source) e.from = source;

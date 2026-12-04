@@ -67,3 +67,10 @@ test('fever and vaccine records (예방접종도우미 date-only list) come in',
   assert.equal(again.events.length,0);
 });
 test('prompt asks for fever and vaccine records',()=>{ const t=I.prompt(); assert.match(t,/예방접종도우미/); assert.match(t,/"vaccine":"폐렴구균"/); assert.match(t,/체온/) });
+test('vaccine with a product note still matches the same vaccine already logged; today date-only is not future',()=>{
+  const ex=[{id:'m',type:'etc',sub:'vaccine',start:+new Date(2026,7,26,12),note:'폐렴구균 1차'}];
+  const r=I.convert({records:[{time:'2026-08-26',kind:'예방접종',vaccine:'폐렴구균',dose:1,note:'프리베나13'},{time:'2026-08-26',kind:'예방접종',vaccine:'로타바이러스',dose:1,note:'로타릭스'}]},{now,existing:ex});
+  assert.equal(r.events.length,1); assert.equal(r.events[0].note,'로타바이러스 1차 · 로타릭스');
+  const morning=+new Date(2026,7,26,9,0), t=I.convert({records:[{time:'2026-08-26',kind:'예방접종',vaccine:'BCG(결핵)',dose:1}]},{now:morning});
+  assert.equal(t.events.length,1); assert.ok(t.events[0].start<=morning); assert.equal(new Date(t.events[0].start).getDate(),26);
+});
