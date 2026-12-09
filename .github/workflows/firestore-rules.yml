@@ -1,5 +1,5 @@
-# Firestore 보안 규칙(firestore.rules)을 에뮬레이터로 시험한 뒤 실제 Firebase(babylog-6ae5a)에 배포.
-# 필요한 저장소 Secret: FCM_SERVICE_ACCOUNT (알림 서버와 같은 Firebase 서비스 계정 키)
+# Firestore 보안 규칙(firestore.rules)을 에뮬레이터로 시험만 함.
+# 실제 게시는 Firebase 콘솔 > Firestore > 규칙에서 함(알림 서버용 서비스 계정에는 규칙 게시 권한이 없음, 12/9 확인).
 name: Firestore rules
 
 on:
@@ -44,12 +44,3 @@ jobs:
         run: |
           echo '{"firestore":{"rules":"firestore.rules"},"emulators":{"firestore":{"port":8085},"ui":{"enabled":false}}}' > firebase.json
           ./node_modules/.bin/firebase emulators:exec --only firestore --project demo-bl "node tests/firestore-rules.emu.mjs"
-      - name: Deploy rules
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        env:
-          FCM_SA: ${{ secrets.FCM_SERVICE_ACCOUNT }}
-        run: |
-          [ -n "$FCM_SA" ] || { echo "::error::FCM_SERVICE_ACCOUNT Secret이 없어요"; exit 1; }
-          printf '%s' "$FCM_SA" > /tmp/sa.json
-          GOOGLE_APPLICATION_CREDENTIALS=/tmp/sa.json ./node_modules/.bin/firebase deploy --only firestore:rules --project babylog-6ae5a --non-interactive
-          rm -f /tmp/sa.json
