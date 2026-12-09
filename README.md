@@ -32,7 +32,7 @@
 2. Build > Authentication > 시작하기 > 로그인 방법에서 **익명**을 사용 설정해요.
 3. Authentication > 설정 > 승인된 도메인에 `leecornell0131-ux.github.io` 를 추가해요.
 4. Build > Firestore Database > 데이터베이스 만들기. 위치는 `asia-northeast3 (서울)`, 프로덕션 모드로 만들어요.
-5. Firestore > 규칙 탭에 이 폴더의 `firestore.rules` 내용을 통째로 붙여넣고 게시해요. (이 저장소는 main에 합치면 `.github/workflows/firestore-rules.yml`이 시험 후 자동으로 게시해요.)
+5. Firestore > 규칙 탭에 이 폴더의 `firestore.rules` 내용을 통째로 붙여넣고 게시해요. (`.github/workflows/firestore-rules.yml`이 바꾼 규칙을 미리 시험해 줘요. 게시는 콘솔에서 해요.)
 6. 프로젝트 설정(톱니바퀴) > 내 앱 > 웹 앱 추가(`</>`) 를 눌러 나오는 `firebaseConfig` 값(apiKey, authDomain, projectId, appId)을 이 스레드에 붙여 주세요. 제가 `firebase-config.js`에 넣어 배포할게요. 이 값은 공개돼도 괜찮아요.
 
 사용법: 한 사람이 설정 > 가족 공유 > "가족 만들기"를 누르면 10자리 초대코드가 나와요. 배우자 휴대폰에서 그 코드를 입력하면 기록이 같이 보여요.
