@@ -282,15 +282,31 @@ class MainActivity : Activity() {
 
     // 웹앱에서 부르는 안드로이드 기능 (window.BabyNative)
     inner class Bridge {
-        // 설정의 "음성 명령 사용법" 버튼 (갤럭시 앱에서만 보임)
+        @JavascriptInterface
+        fun canConfigureVoiceShortcuts() = true
+
+        // 설정의 "음성 명령"에서 앱스 화면에 표시할 음성 명령 바로가기를 관리한다.
         @JavascriptInterface
         fun voiceHelp() = runOnUiThread {
+            val shortcuts = listOf("VoiceSleep", "VoiceSleep2", "VoiceWake", "VoiceFeed", "VoicePee", "VoicePoo")
+                .map { ComponentName(packageName, "$packageName.$it") }
+            val enabled = shortcuts.any {
+                packageManager.getComponentEnabledSetting(it) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            }
+            val status = if (enabled) "음성 명령이 켜져 있어요." else "음성 명령이 꺼져 있어요. 사용하려면 아래에서 켜 주세요."
+            val instructions = assets.open("voice_help.txt").bufferedReader().use { it.readText() }
+                .replace("{이름}", Widgets.Data(this@MainActivity).name.ifBlank { "아기" })
             android.app.AlertDialog.Builder(this@MainActivity)
-                .setTitle("음성 명령 사용법")
-                // {이름}은 앱에 저장된 아기 이름으로 ("루나 깼어"처럼 부르는 빠른 명령어 예시)
-                .setMessage(assets.open("voice_help.txt").bufferedReader().readText()
-                    .replace("{이름}", Widgets.Data(this@MainActivity).name.ifBlank { "아기" }))
-                .setPositiveButton("확인", null)
+                .setTitle("음성 명령")
+                .setMessage("$status\n음성 명령을 켜면 앱스 화면에 기록 아이콘 6개가 표시돼요.\n\n$instructions")
+                .setNegativeButton("닫기", null)
+                .setPositiveButton(if (enabled) "음성 명령 끄기" else "음성 명령 켜기") { _, _ ->
+                    val state = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+                        else PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    shortcuts.forEach {
+                        packageManager.setComponentEnabledSetting(it, state, PackageManager.DONT_KILL_APP)
+                    }
+                }
                 .show()
         }
 

@@ -60,9 +60,10 @@
             android:showWhenLocked="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- 음성 명령용 이름표. "하이 빅스비, 아기깼어 열어"처럼 말하면 앱 화면을 거치지 않고 바로 기록 (ActionActivity.VOICE) -->
+        <!-- 음성 명령을 켠 사용자에게만 앱스 화면에 표시되는 바로가기 -->
         <activity-alias
             android:name=".VoiceSleep"
+            android:enabled="false"
             android:label="아기잠듦"
             android:icon="@mipmap/ic_launcher"
             android:exported="true"
@@ -75,6 +76,7 @@
         <!-- "아기잠듦"과 같은 동작, 다른 말 -->
         <activity-alias
             android:name=".VoiceSleep2"
+            android:enabled="false"
             android:label="아기잔다"
             android:icon="@mipmap/ic_launcher"
             android:exported="true"
@@ -86,6 +88,7 @@
         </activity-alias>
         <activity-alias
             android:name=".VoiceWake"
+            android:enabled="false"
             android:label="아기깼어"
             android:icon="@mipmap/ic_launcher"
             android:exported="true"
@@ -97,6 +100,7 @@
         </activity-alias>
         <activity-alias
             android:name=".VoiceFeed"
+            android:enabled="false"
             android:label="수유기록"
             android:icon="@mipmap/ic_launcher"
             android:exported="true"
@@ -108,6 +112,7 @@
         </activity-alias>
         <activity-alias
             android:name=".VoicePee"
+            android:enabled="false"
             android:label="소변기록"
             android:icon="@mipmap/ic_launcher"
             android:exported="true"
@@ -119,6 +124,7 @@
         </activity-alias>
         <activity-alias
             android:name=".VoicePoo"
+            android:enabled="false"
             android:label="대변기록"
             android:icon="@mipmap/ic_launcher"
             android:exported="true"
