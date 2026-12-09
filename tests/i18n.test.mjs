@@ -37,7 +37,7 @@ test('composed sentences and numbers translate', () => {
   const en = load('en');
   assert.equal(en.t('생후 9주 · D+64'), 'Age 9wk · D+64');
   assert.equal(en.t('수면 합계'), 'Total sleep');
-  assert.match(en.t('- 한국어로, 부모가 읽기 쉽게 짧게 답해 줘. 순서: 한 줄 요약 → 눈에 띄는 점 → 집에서 해 볼 것·지켜볼 것 → 소아과에 물어볼 신호.'), /^- Answer in English/);
+  assert.match(en.t('- 한국어로, 부모가 읽기 쉽게 짧게 답해 줘. 순서: 한 줄 요약 → 눈에 띄는 점(중요한 순서로 3개까지, 근거 숫자와 함께) → 이 시기에 흔한 일 → 집에서 해 볼 것·지켜볼 것 → 소아과에 물어볼 신호 → 부모에게 확인할 것(있을 때만 한두 개).'), /^- Answer in English/);
   assert.equal(en.t('메모: '+en.keep('수유 내용 그대로')), 'memo: 수유 내용 그대로', 'keep()으로 감싼 사용자 메모는 그대로');
   assert.equal(en.t(en.keep('note')), 'note');
   assert.equal(load('ja').t('수유를 기록했어요'), '授乳を記録しました');

@@ -285,7 +285,7 @@ body.nodock .dock{display:none}
 
 <script>
 (function(){
-const VERSION='0.3.74';
+const VERSION='0.3.75';
 const MIN=60000, H=60*MIN, DAY=24*H, GAP_MIN=4*H, MONTH_D=30.4375;
 const KEY='babylog-v1';
 const $=s=>document.querySelector(s);
@@ -1248,19 +1248,41 @@ const QS={
   growth:['성장','몸무게·키 측정값과 백분위 흐름을 보고, 백분위 선을 따라가고 있는지 크게 벗어나는지 알려줘. 수유량 기록과 함께 봐 줘.'],
   sick:['아플 때','체온·토함·기침·약 같은 기록과 수유량·소변 횟수 변화를 보고, 지금 집에서 지켜볼 때 확인할 것과 바로 진료를 받아야 하는 신호를 나눠서 알려줘.'],
   custom:['직접 쓰기','']};
+// tests/export-prompt.test.mjs가 아래 구간만 꺼내 확인함. 화면·저장소에 기대지 않는 코드만 둘 것
+// <export-pure>
+// 가끔만 적는 항목: 부모가 내보내기 화면에서 고름 (이 휴대폰에만 저장). 덜 적은 횟수를 AI가 '부족'으로 읽지 않게 함
+const LOOSE={pee:'소변',poo:'대변',sleep:'수면',feed:'수유'};
 const EXP_RULES=['[답변 방식]',
-  '- 한국어로, 부모가 읽기 쉽게 짧게 답해 줘. 순서: 한 줄 요약 → 눈에 띄는 점 → 집에서 해 볼 것·지켜볼 것 → 소아과에 물어볼 신호.',
-  '- "정상입니다", "문제없어요"처럼 단정하지 말고 "이 시기에 흔한 범위 안/밖" 식으로 근거와 함께 말해 줘. 너는 아기를 직접 보지 못했고 이 기록은 부모가 손으로 남긴 거야.',
+  '- 한국어로, 부모가 읽기 쉽게 짧게 답해 줘. 순서: 한 줄 요약 → 눈에 띄는 점(중요한 순서로 3개까지, 근거 숫자와 함께) → 이 시기에 흔한 일 → 집에서 해 볼 것·지켜볼 것 → 소아과에 물어볼 신호 → 부모에게 확인할 것(있을 때만 한두 개).',
+  '- "정상입니다", "문제없어요"처럼 단정하지 말고 "이 시기에 흔한 범위 안/밖" 식으로 근거와 함께 말해 줘. 흔한 범위 안이면 돌려 말하지 말고 "이 시기에 흔한 모습"이라고 분명히 말해서 부모가 안심할 수 있게 해 줘. 너는 아기를 직접 보지 못했고 이 기록은 부모가 손으로 남긴 거야.',
+  '- "이 시기에 흔한 일"에는 [아기 정보]의 월령 무렵에 흔한 발달·행동 변화를 두세 가지, 이 기록과 이어서 알려 줘. 예: 뒤집기, 주변이 궁금해져 먹다 말고 딴 데 보는 것, 한동안 덜 먹는 시기, 잠이 흔들리는 시기. 기록에 그런 흔적이 보이면 짚어 주고, 아기마다 오는 때와 모습이 다르다는 것도 말해 줘. 생후 4~7개월이면 이유식을 시작해 볼 만한 때인지와 준비됐다는 신호도 한 줄로 알려 줘.',
+  '- 요약의 숫자는 앱이 기록으로 계산한 값이야. 다시 계산하지 말고 그대로 쓰고, 기록에 없는 일을 지어내지 마.',
   '- [앱 위험신호 점검]에 걸린 항목이 있으면 맨 앞에 두고 진료를 권해 줘. 그 밖에도 숨쉬기 힘듦, 축 처짐·잘 안 깸, 먹기를 계속 거부, 6시간 넘게 소변 없음, 피 섞인 변·흰 변, 초록색 토, 경련이 있으면 바로 진료가 필요하다고 함께 적어 줘.',
-  '- 기록이 빠진 날이나 기록 완성도가 낮은 날은 실제로 안 한 게 아니라 안 적은 것일 수 있으니 감안해 줘. 판단에 꼭 필요한 정보가 없으면 추측하지 말고 물어봐 줘.'];
+  '- 기록에 없다고 실제로 없었던 게 아니야. 횟수나 양이 흔한 범위보다 적게 보이면 먼저 덜 적었을 가능성으로 다루고, 그것만으로 "부족하다", "문제다"라고 결론 내지 마. 수유량 감소·열·토함·처짐 같은 다른 기록도 함께 나빠졌을 때만 걱정할 점으로 올리고, 아니면 답 끝에서 한 번 물어봐 줘.',
+  '- [가끔만 적는 항목]은 부모가 일부러 덜 적는 항목이야. 그 횟수·합계를 평가하거나 문제로 짚지 마. 더 꼼꼼히 적으라는 권유도 하지 마.',
+  '- 기록이 빠진 날이나 기록 완성도가 낮은 날도 같은 식으로 감안해 줘. 판단에 꼭 필요한 정보가 없으면 추측하지 말고 물어봐 줘.'];
+// 소변 하루 4회 미만 판단. rows: 점검할 날 [{label,pee}], base: 최근 2주 날마다 적힌 소변 횟수.
+// 평소(가운데 값)에도 4회 미만으로 적는 집이면 '기록 습관'으로 보고 위험신호에서 뺌. 비교할 날이 3일 미만이면 알 수 없으니 그대로 올림
+function peeJudge(rows,base,loose){
+  if(loose) return {flags:[],habit:false,skip:true,low:0};
+  const lows=rows.filter(r=>r.pee<4); if(!lows.length) return {flags:[],habit:false,low:0};
+  const s=[...base].sort((x,y)=>x-y), habit=s.length>=3&&s[Math.floor((s.length-1)/2)]<4;
+  return {flags:habit?[]:lows,habit,low:lows.length};
+}
+// </export-pure>
+function expLoose(){ return new Set((pref('exp-loose')||'').split(',').filter(k=>LOOSE[k]&&S.items[k==='pee'||k==='poo'?'diaper':k])) }
 // 앱 쪽 고정 규칙 (AI 판단에 맡기지 않음). 출시 전 소아과 전문의 검수 필요
 function redFlags(days){
-  const out=[], b=S.baby, birth=new Date(b.birth+'T00:00:00').getTime(), from=days[0], to=days[days.length-1]+DAY;
+  const out=[], loose=expLoose(), b=S.baby, birth=new Date(b.birth+'T00:00:00').getTime(), from=days[0], to=days[days.length-1]+DAY;
   const ev=S.events.filter(x=>x.start>=from&&x.start<to);
   ev.filter(x=>x.type==='etc'&&x.sub==='temp'&&x.val>=38).forEach(x=>{ const ad=(x.start-birth)/DAY;
     out.push(`${md(x.start)} ${hm(x.start)} 체온 ${x.val}℃${!isNaN(ad)&&ad<91?' (생후 3개월 미만 38℃ 이상: 바로 진료 권고 기준)':' (38℃ 이상)'}`) });
   // 소변: 생후 6일 이후, 기록 완성도 80% 이상인 지난 날만 (덜 적은 날을 위험신호로 오인하지 않게)
-  days.forEach(d=>{ const st=dayStats(d), ad=(d-birth)/DAY; if(st.list.some(e=>e.type==='diaper')&&d<dayStart(Date.now())&&!(ad<6)&&completeness(d)>=0.8&&st.pee<4) out.push(`${md(d)} 소변 기저귀 ${st.pee}회 (하루 4회 미만, 기록 기준)`) });
+  const today=dayStart(Date.now()), hasD=d=>dayStats(d).list.some(e=>e.type==='diaper');
+  const rows=days.filter(d=>hasD(d)&&d<today&&!((d-birth)/DAY<6)&&completeness(d)>=0.8).map(d=>({label:md(d),pee:dayStats(d).pee}));
+  const base=[...Array(14)].map((_,i)=>today-(i+1)*DAY).filter(hasD).map(d=>dayStats(d).pee);
+  const pj=out.pee=peeJudge(rows,base,loose.has('pee'));
+  pj.flags.forEach(r=>out.push(`${r.label} 소변 기저귀 ${r.pee}회 (하루 4회 미만, 기록 기준)`));
   const vom=ev.filter(x=>(x.type==='etc'&&x.sub==='vomit')||(x.type==='feed'&&x.tags&&x.tags.includes('vomit'))); if(vom.length>=3) out.push(`토함 ${vom.length}회 기록`);
   ev.filter(x=>x.type==='diaper'&&x.tags&&(x.tags.includes('blood')||x.tags.includes('pale'))).forEach(x=>out.push(`${md(x.start)} ${hm(x.start)} 대변 ${x.tags.includes('blood')?'피 섞임':'흰색·회색'} (진료 권고 기준)`));
   return out;
@@ -1300,19 +1322,20 @@ function exportText(){
   // 항목별로 그 항목을 기록한 날만 평균 (삐요로그에서 옮긴 기록처럼 수유만 적은 날이 많으면 수면 0시간으로 잘못 보이지 않게)
   const has=t=>sts.filter(x=>x.list.some(e=>e.type===t)), avgOf=(arr,f)=>arr.reduce((a,x)=>a+f(x),0)/arr.length;
   const partial=(arr)=>arr.length<n?` · ${n}일 중 ${arr.length}일만 기록함`:'';
-  const fd=has('feed'), sl=has('sleep'), dp=has('diaper');
+  const fd=has('feed'), sl=has('sleep'), dp=has('diaper'), loose=expLoose(), lz=k=>loose.has(k)?' (가끔만 적음)':'', rf=redFlags(days);
   if(S.items.feed){ if(!fd.length) lines.push('수유 기록 없음'); else {
     const fdays=sessByDay.filter(a=>a.length), nd=fdays.length, mlS=sessAll.filter(c=>c.ml>0), minS=sessAll.filter(c=>c.bMin>0);
     const gaps=sessAll.filter(c=>c.gap!=null&&c.gap<=FEED_GAP_MAX), longG=sessAll.filter(c=>c.gap>FEED_GAP_MAX).length;
     const gAvg=a=>a.length?dur(a.reduce((t,c)=>t+c.gap,0)/a.length):'없음', gD=gaps.filter(c=>!c.night), gN=gaps.filter(c=>c.night);
     const mx=gaps.reduce((m,c)=>!m||c.gap>m.gap?c:m,null), mn=gaps.reduce((m,c)=>!m||c.gap<m.gap?c:m,null);
-    lines.push(`수유 평균 ${(sessAll.length/nd).toFixed(1)}회/일${mlS.length?`, 분유·유축 ${Math.round(mlS.reduce((a,c)=>a+c.ml,0)/nd)}ml/일 (1회 평균 ${Math.round(mlS.reduce((a,c)=>a+c.ml,0)/mlS.length)}ml)`:''}${minS.length?`, 모유 1회 평균 ${fmtMin(minS.reduce((a,c)=>a+c.bMin,0)/minS.length)} (양쪽 합)`:''}${partial(fd)}`);
+    lines.push(`수유 평균 ${(sessAll.length/nd).toFixed(1)}회/일${mlS.length?`, 분유·유축 ${Math.round(mlS.reduce((a,c)=>a+c.ml,0)/nd)}ml/일 (1회 평균 ${Math.round(mlS.reduce((a,c)=>a+c.ml,0)/mlS.length)}ml)`:''}${minS.length?`, 모유 1회 평균 ${fmtMin(minS.reduce((a,c)=>a+c.bMin,0)/minS.length)} (양쪽 합)`:''}${partial(fd)}${lz('feed')}`);
     lines.push(`수유 간격 평균 ${gAvg(gaps)} (낮 ${gAvg(gD)}, 밤 ${gAvg(gN)})${mx?`, 최장 ${dur(mx.gap)} (${md(mx.start-mx.gap)} ${hm(mx.start-mx.gap)}→${hm(mx.start)}), 최단 ${dur(mn.gap)}`:''} · 간격은 직전 수유 시작부터 이번 수유 시작까지, 밤은 ${nightWin().from}~${nightWin().to}시에 시작한 수유, 모유 양쪽을 30분 안에 이어 먹인 건 1회로 셈${longG?` · 12시간 넘는 간격 ${longG}건은 기록이 빠졌을 수 있어 평균에서 뺌`:''}`) } }
   if(S.items.sleep){ const sd=days.map(sleepSummary).filter(x=>x.has), av=f=>sd.reduce((a,x)=>a+f(x),0)/sd.length, wk=sd.flatMap(x=>x.wakes);
-    lines.push(sd.length?`수면 평균 ${(avgOf(sl.length?sl:sts,s=>s.sleep)/H).toFixed(1)}h/일 (밤잠 ${(av(x=>x.night)/H).toFixed(1)}h, 낮잠 ${av(x=>x.naps).toFixed(1)}회 ${(av(x=>x.nap)/H).toFixed(1)}h), 깨어 있는 시간 평균 ${wk.length?dur(wk.reduce((a,b)=>a+b,0)/wk.length):'?'}, 최장 연속 수면 ${(longestNight/H).toFixed(1)}h${partial(sl)} · 밤잠은 ${nightWin().from}~${nightWin().to}시에 절반 이상 걸친 잠으로 앱이 자동 구분하며, 날짜별 밤잠은 전날 밤~그날 아침 합계`:'수면 기록 없음 (기록을 안 한 것이며 실제로 안 잔 게 아님)'); }
-  if(S.items.diaper) lines.push(dp.length?`소변 ${avgOf(dp,s=>s.pee).toFixed(1)}회 · 대변 ${avgOf(dp,s=>s.poo).toFixed(1)}회/일${partial(dp)}`:'기저귀 기록 없음');
+    lines.push(sd.length?`수면 평균 ${(avgOf(sl.length?sl:sts,s=>s.sleep)/H).toFixed(1)}h/일 (밤잠 ${(av(x=>x.night)/H).toFixed(1)}h, 낮잠 ${av(x=>x.naps).toFixed(1)}회 ${(av(x=>x.nap)/H).toFixed(1)}h), 깨어 있는 시간 평균 ${wk.length?dur(wk.reduce((a,b)=>a+b,0)/wk.length):'?'}, 최장 연속 수면 ${(longestNight/H).toFixed(1)}h${partial(sl)}${lz('sleep')} · 밤잠은 ${nightWin().from}~${nightWin().to}시에 절반 이상 걸친 잠으로 앱이 자동 구분하며, 날짜별 밤잠은 전날 밤~그날 아침 합계`:'수면 기록 없음 (기록을 안 한 것이며 실제로 안 잔 게 아님)'); }
+  if(S.items.diaper) lines.push(dp.length?`소변 ${avgOf(dp,s=>s.pee).toFixed(1)}회 · 대변 ${avgOf(dp,s=>s.poo).toFixed(1)}회/일${loose.has('pee')?(loose.has('poo')?' (소변·대변은 가끔만 적음)':' (소변은 가끔만 적음)'):loose.has('poo')?' (대변은 가끔만 적음)':''}${partial(dp)}${rf.pee.habit?' · 소변은 평소에도 적게 적혀 있어 덜 적은 것으로 보임':''}`:'기저귀 기록 없음');
   lines.push(`[기록 완성도] ${comp}%${missed.length?' · 빈 시간: '+missed.slice(0,6).join(', ')+(missed.length>6?` 외 ${missed.length-6}건 (빈 시간은 통계에서 빠짐)`:''):''}`);
   lines.push(`[기록하지 않는 항목] ${['feed','sleep','diaper'].filter(k=>!S.items[k]).map(k=>({feed:'수유',sleep:'수면',diaper:'기저귀'}[k])).join(', ')||'없음'}`);
+  lines.push(`[가끔만 적는 항목] ${loose.size?[...loose].map(k=>LOOSE[k]).join(', ')+' (부모가 알려 줌. 적힌 횟수·합계는 실제보다 적음)':'없음'}`);
   { const f0=days[0], t0=days[n-1]+DAY, cnt={}; S.events.filter(x=>x.start>=f0&&x.start<t0&&tagGroup(x)&&x.tags).forEach(x=>TAGS[tagGroup(x)].forEach(([k,,nm])=>{ if(x.tags.includes(k)) cnt[nm]=(cnt[nm]||0)+1 }));
     const ks=Object.keys(cnt);
     // 4일 이상은 시각별 상세가 없으니 특이사항·메모가 있는 수유·기저귀만 따로 나열
@@ -1330,7 +1353,8 @@ function exportText(){
     if(n<=3){ const fsStart=new Map(fs.map(c=>[c.items[0],c])); s.list.forEach(x=>{ if(x.type==='feed'){ if(fsStart.has(x)) lines.push(feedSessionText(fsStart.get(x))) }
       else if(x.type==='sleep') lines.push(`${hm(x.start)}–${x.end?hm(x.end):'진행 중'} ${sleepKind(x)==='night'?'밤잠':'낮잠'}`);
       else if(x.type==='diaper') lines.push(`${hm(x.start)} 기저귀 ${({pee:'소변',poo:'대변',both:'소변+대변'})[x.sub]}${tagText(x)?' ('+tagText(x)+')':''}${x.note?' 메모: '+L10N.keep(x.note):''}`) }) }});
-  const rf=redFlags(days); lines.push(`[앱 위험신호 점검 · 고정 규칙] ${rf.length?rf.join(', '):'걸린 항목 없음 (기록된 것만 확인함)'}`);
+  lines.push(`[앱 위험신호 점검 · 고정 규칙] ${rf.length?rf.join(', '):'걸린 항목 없음 (기록된 것만 확인함)'}${rf.pee.skip?' · 소변 횟수는 가끔만 적는 항목이라 점검하지 않음':''}`);
+  if(rf.pee.habit) lines.push(`[확인 필요 · 위험신호 아님] 소변을 하루 4회 미만으로 적은 날이 ${rf.pee.low}일 있음. 평소에도 이 정도로 적혀 있어 기록을 덜 한 것으로 보임. 실제 소변 횟수는 부모에게 물어봐 줘.`);
   const q=ex.q==='custom'?(ex.custom?L10N.keep(ex.custom):'(질문을 적어 주세요)'):L10N.t(QS[ex.q][1]).replace('{age}',age);
   lines.push(`[질문] ${q}`);
   lines.push(...EXP_RULES);
@@ -1342,6 +1366,8 @@ function renderExport(){
   ${miss.length?`<div class="warnbox">${miss.join(', ')}이(가) 비어 있어요. 이 정보가 없으면 AI가 "일반적인 범위"를 판단하기 어려워요. <button class="linkbtn" type="button" data-tabgo="settings">설정에서 입력</button></div>`:''}
   <h2 class="sec">기간</h2><div class="chips">${[1,3,7,14].map(n=>`<button class="chip" type="button" aria-pressed="${ex.days===n}" data-days="${n}">${n===1?'오늘':n+'일'}</button>`).join('')}</div>
   <h2 class="sec">무엇을 물어볼까요</h2><div class="chips">${Object.entries(QS).map(([k,v])=>`<button class="chip" type="button" aria-pressed="${ex.q===k}" data-q="${k}">${v[0]}</button>`).join('')}</div>
+  <h2 class="sec">가끔만 적는 항목</h2><div class="chips">${Object.entries(LOOSE).filter(([k])=>S.items[k==='pee'||k==='poo'?'diaper':k]).map(([k,v])=>`<button class="chip" type="button" aria-pressed="${expLoose().has(k)}" data-loose="${k}">${v}</button>`).join('')}</div>
+  <p class="small muted" style="margin:0">귀찮아서 다 적지 않는 항목을 눌러 두세요. AI가 그 횟수를 "부족하다"고 짚지 않아요.</p>
   ${ex.q==='custom'?`<input type="text" id="customQ" placeholder="예: 요즘 밤에 자주 깨는데 괜찮을까?" value="${esc(ex.custom)}">`:''}
   <div class="card panel"><label class="field" for="anon">이름 대신 "아기"로 표시<input type="checkbox" id="anon" ${ex.anon?'checked':''}></label></div>
   <pre class="out" id="out" tabindex="0" aria-label="내보낼 텍스트">${esc(exportText())}</pre>
@@ -1991,7 +2017,8 @@ $('#app').addEventListener('click',async e=>{
     if(!st) S.events=S.events.filter(x=>x.fromGap!==k);
     return commit(st==='missed'?'이 시간은 분석에서 빼고 "기록 누락"으로 전달할게요':st==='slept'?'수면으로 채웠어요':'') }
   if(t.dataset.days){view.exp.days=+t.dataset.days;return render()}
-  if(t.dataset.q){view.exp.q=t.dataset.q;return render()}
+  if(t.dataset.q&&!t.dataset.v){view.exp.q=t.dataset.q;return render()}
+  if(t.dataset.loose){ const l=expLoose(), k=t.dataset.loose; l.has(k)?l.delete(k):l.add(k); pref('exp-loose',[...l].join(',')); return render() }
   if(t.dataset.feeding){S.baby.feeding=t.dataset.feeding;save();return render()}
   const a=t.dataset.act;
   if(a==='obNext'){ if(view.ob===0){ S=emptyState(); } view.ob++; render(); window.scrollTo(0,0) }
