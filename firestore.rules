@@ -1,29 +1,60 @@
 rules_version = '2';
 // 가족 공유 규칙. 서버 코드(Cloud Functions) 없이 규칙만으로 초대코드를 처리함.
 // 초대코드 = families 문서 ID(10자리 무작위). 코드를 아는 사람만 자기 자신을 members에 추가할 수 있음.
+// 12/9: 이상한 쓰기 막기(추가 읽기·쓰기 비용 없음). 앱이 쓰는 모양 그대로만 허용:
+//  - 기록 ID = 문서 ID, 수정 시각 u = 서버 시각(가짜 미래 시각으로 다른 휴대폰 받기를 꼬이게 못 함), by = 쓰는 사람
+//  - 메모·태그 같은 글자 칸 길이 제한(무료 저장 1GiB를 큰 글로 채우지 못하게)
+//  - 가족 문서·멤버 문서는 앱이 쓰는 칸만
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
     function isMember(fid) {
       return signedIn() && exists(/databases/$(database)/documents/families/$(fid)/members/$(request.auth.uid));
     }
+    // 칸이 글자(또는 목록)이면 n 이하. 숫자 등 다른 값은 그대로 허용
+    function shortStr(d, k, n) { return !(k in d) || !(d[k] is string) || d[k].size() <= n; }
+    function shortList(d, k, n) { return !(k in d) || !(d[k] is list) || d[k].size() <= n; }
+    function validEvent(eid) {
+      let d = request.resource.data;
+      return eid.size() <= 64
+        && d.size() <= 20
+        && d.id == eid
+        && d.u == request.time
+        && d.by == request.auth.uid
+        && d.del is bool
+        && shortStr(d, 'type', 20) && shortStr(d, 'sub', 30) && shortStr(d, 'kind', 30)
+        && shortStr(d, 'note', 5000) && shortStr(d, 'from', 200) && shortStr(d, 'src', 30)
+        && shortStr(d, 'unit', 20) && shortStr(d, 'fromGap', 40) && shortStr(d, 'vac', 200)
+        && shortStr(d, 'dose', 60) && shortStr(d, 'side', 20)
+        && shortList(d, 'tags', 30);
+    }
+    // 가족 문서: 앱이 쓰는 칸만 (createdBy·createdAt·meta·mu·mby)
+    function validFamily() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['createdBy', 'createdAt', 'meta', 'mu', 'mby'])
+        && (!('meta' in d) || d.meta is map && d.meta.keys().hasOnly(['baby', 'items', 'gaps']))
+        && (!('mby' in d) || d.mby == request.auth.uid);
+    }
     match /families/{fid} {
       allow get: if isMember(fid);
       allow list, delete: if false;
       allow create: if signedIn() && fid.size() == 10
-        && request.resource.data.createdBy == request.auth.uid;
+        && request.resource.data.createdBy == request.auth.uid
+        && validFamily();
       allow update: if isMember(fid)
-        && request.resource.data.createdBy == resource.data.createdBy;
+        && request.resource.data.createdBy == resource.data.createdBy
+        && validFamily();
 
       match /members/{uid} {
         allow create: if signedIn() && request.auth.uid == uid
-          && exists(/databases/$(database)/documents/families/$(fid));
+          && exists(/databases/$(database)/documents/families/$(fid))
+          && request.resource.data.keys().hasOnly(['joinedAt']);
         allow delete: if signedIn() && request.auth.uid == uid;
         allow read: if isMember(fid);
       }
       match /events/{eid} {
         allow read: if isMember(fid);
-        allow create, update: if isMember(fid) && request.resource.data.size() <= 20;
+        allow create, update: if isMember(fid) && validEvent(eid);
         allow delete: if false;
       }
     }

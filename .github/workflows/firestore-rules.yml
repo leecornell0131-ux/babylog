@@ -1,0 +1,55 @@
+# Firestore 보안 규칙(firestore.rules)을 에뮬레이터로 시험한 뒤 실제 Firebase(babylog-6ae5a)에 배포.
+# 필요한 저장소 Secret: FCM_SERVICE_ACCOUNT (알림 서버와 같은 Firebase 서비스 계정 키)
+name: Firestore rules
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'firestore.rules'
+      - 'tests/firestore-rules.emu.mjs'
+      - '.github/workflows/firestore-rules.yml'
+  pull_request:
+    paths:
+      - 'firestore.rules'
+      - 'tests/firestore-rules.emu.mjs'
+      - '.github/workflows/firestore-rules.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firestore-rules
+  cancel-in-progress: false
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install test tools (temporary folder)
+        run: |
+          mkdir -p /tmp/rt && cd /tmp/rt && npm init -y >/dev/null
+          npm i --no-audit --no-fund firebase-tools@13 @firebase/rules-unit-testing@4 firebase@11
+          ln -s /tmp/rt/node_modules "$GITHUB_WORKSPACE/node_modules"
+      - name: Test rules on emulator
+        run: |
+          echo '{"firestore":{"rules":"firestore.rules"},"emulators":{"firestore":{"port":8085},"ui":{"enabled":false}}}' > firebase.json
+          ./node_modules/.bin/firebase emulators:exec --only firestore --project demo-bl "node tests/firestore-rules.emu.mjs"
+      - name: Deploy rules
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          FCM_SA: ${{ secrets.FCM_SERVICE_ACCOUNT }}
+        run: |
+          [ -n "$FCM_SA" ] || { echo "::error::FCM_SERVICE_ACCOUNT Secret이 없어요"; exit 1; }
+          printf '%s' "$FCM_SA" > /tmp/sa.json
+          GOOGLE_APPLICATION_CREDENTIALS=/tmp/sa.json ./node_modules/.bin/firebase deploy --only firestore:rules --project babylog-6ae5a --non-interactive
+          rm -f /tmp/sa.json
