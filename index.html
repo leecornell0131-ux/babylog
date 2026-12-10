@@ -121,6 +121,8 @@ header h1{margin:0;font-size:20px;font-weight:700;text-wrap:balance}
 .frail{position:absolute;right:36px;width:9px;--rl:var(--feed);border:1.5px solid var(--rl);border-left:0;border-radius:0 6px 6px 0;pointer-events:none;z-index:1;opacity:.45}
 @supports (color:color-mix(in srgb,red 10%,transparent)){.frail{opacity:1;border-color:color-mix(in srgb,var(--rl) 40%,transparent)}.frail.long{border-color:color-mix(in srgb,var(--rl) 25%,transparent)}}
 .frail.long{border-style:dashed}
+.frail.now.up{border-top:0;border-top-right-radius:0}.frail.now.down{border-bottom:0;border-bottom-right-radius:0}
+.frail.now span{background:var(--card);color:var(--feed-text);box-shadow:inset 0 0 0 1.5px var(--rl),0 0 0 2px var(--card)}.frail.now.wake span{color:var(--sleep);background:var(--card)}
 .frail.wake{--rl:var(--sleep)}.frail.wake span{background:var(--sleep)}
 .railseg{display:flex;justify-content:flex-end;gap:6px}
 .railseg button{border:1.5px solid var(--line);background:var(--card);border-radius:999px;font-size:13px;min-height:32px;padding:0 12px;color:var(--muted)}
@@ -296,7 +298,7 @@ body.nodock .dock{display:none}
 
 <script>
 (function(){
-const VERSION='0.3.77';
+const VERSION='0.3.78';
 const MIN=60000, H=60*MIN, DAY=24*H, GAP_MIN=4*H, MONTH_D=30.4375;
 const KEY='babylog-v1';
 const $=s=>document.querySelector(s);
@@ -908,9 +910,13 @@ function renderToday(){
   // 오른쪽 꺾쇠: 목록 위 버튼으로 수유텀(수유 회차 시작→시작, 모유 양쪽 30분 안은 1회) 또는 깨시(잠 끝→다음 잠 시작) 중 하나만.
   // 기록마다 순번·직전부터 간격을 달아 두고, 그린 뒤 drawFeedRail이 꺾쇠로 이음. 고른 건 이 기기에만 저장(pref 'rail')
   const rail=!S.items.sleep?'feed':!S.items.feed?'wake':view.rail, fsOf={};
+  // 오늘이면 마지막 기록에서 지금까지 흐르는 간격도 위(또는 아래) 끝까지 열린 꺾쇠로: 수유 중·자는 중이면 안 그림
+  let open='';
   if(rail==='wake'){ const sl=st.list.filter(x=>x.type==='sleep').sort((a,b)=>a.start-b.start);
-    sl.forEach((x,i)=>{ const pe=i&&(sl[i-1].end??Infinity); fsOf[x.id]={i,gap:i&&x.start>pe?x.start-pe:null} }) }
-  else feedSessions(d,d+DAY).forEach((c,i)=>fsOf[c.items[0].id]={i,gap:c.gap});
+    sl.forEach((x,i)=>{ const pe=i&&(sl[i-1].end??Infinity); fsOf[x.id]={i,gap:i&&x.start>pe?x.start-pe:null} });
+    const z=sl[sl.length-1]; if(d===today&&z&&z.end!=null&&!liveSleep()) open=` data-open="${z.id}" data-since="${z.end}"` }
+  else { const fss=feedSessions(d,d+DAY); fss.forEach((c,i)=>fsOf[c.items[0].id]={i,gap:c.gap});
+    const z=fss[fss.length-1]; if(d===today&&z&&!liveFeed()) open=` data-open="${z.items[0].id}" data-since="${z.start}"` }
   const railSeg=S.items.feed&&S.items.sleep&&st.list.length?`<div class="railseg" role="group" aria-label="오른쪽 꺾쇠로 볼 간격"><button type="button" data-rail="feed" aria-pressed="${rail==='feed'}">🍼 수유텀</button><button type="button" data-rail="wake" aria-pressed="${rail==='wake'}">👀 깨시</button></div>`:'';
   const rows=[...st.list.map(x=>({t:x.start,h:itemHTML(x,fsOf[x.id])})),...gaps.map(g=>({t:g.end-1,h:gapHTML(g)}))].sort((a,b)=>view.order==='asc'?a.t-b.t:b.t-a.t);
   const listHTML=rows.length?rows.map(r=>r.h).join(''):'<div class="card empty">아직 기록이 없어요. 아래 버튼으로 첫 기록을 남겨 보세요.</div>';
@@ -919,7 +925,7 @@ function renderToday(){
     const center=d===today?(lfl?['지금 '+(FEEDN[lfl.sub]||'수유')+' 중',dur(now-lfl.start),hm(lfl.start)+' 시작']:ls?['지금 '+(new Date(ls.start).getHours()>=19||new Date(ls.start).getHours()<5?'밤잠':'낮잠')+' 중',dur(now-ls.start),hm(ls.start)+' 잠듦']:lf?['마지막 수유',dur(now-lf.start)+' 전',hm(lf.start)+(lf.ml?' · '+lf.ml+'ml':'')]:['오늘','기록 없음','']):(st.list.some(x=>x.type==='sleep')?(()=>{const z=sleepSummary(d);return ['수면 합계',durS(st.sleep),'밤잠 '+durS(z.night)+' · 낮잠 '+z.naps+'회']})():['수유 '+st.feeds+'회',st.ml+'ml','수면 기록 없음']);
     body=`<div class="card ring">${ringSVG(d,{big:true,center,label:`${md(d)} 24시간 원형 기록: 수면 ${durS(st.sleep)}, 수유 ${st.feeds}회, 기저귀 ${st.pee+st.poo}회`})}
     <div class="legend"><span><i style="background:var(--sleep)"></i>밤잠</span><span><i style="background:var(--nap)"></i>낮잠</span><span>🍼 수유</span><span>🥣 이유식</span><span>💩 대변</span><span>💦 소변</span></div></div>
-    ${railSeg}<div class="list" data-rail="${rail}">${listHTML}</div>`;
+    ${railSeg}<div class="list" data-rail="${rail}"${open}>${listHTML}</div>`;
   } else {
     // 위치는 % 로 두고, 막대 전체 높이는 render() 뒤에 오른쪽 목록 높이에 맞춤 (fitBar)
     const y=t=>((t-d)/DAY*100);
@@ -934,7 +940,7 @@ function renderToday(){
     });
     gaps.filter(g=>g.state!=='slept').forEach(g=>bar+=`<div class="g" style="top:${y(g.start)}%;height:${y(g.end)-y(g.start)}%"></div>`);
     if(d===today) bar+=`<div class="now" style="top:${y(now)}%"></div>`;
-    body=`${railSeg}<div class="day"><div class="card bar" role="img" aria-label="하루 24시간 세로 타임라인"><div class="track">${bar}</div></div><div class="list" data-rail="${rail}">${listHTML}</div></div>`;
+    body=`${railSeg}<div class="day"><div class="card bar" role="img" aria-label="하루 24시간 세로 타임라인"><div class="track">${bar}</div></div><div class="list" data-rail="${rail}"${open}>${listHTML}</div></div>`;
   }
   const comp=Math.round(completeness(d)*100);
   return `${sampleBanner()}${d===today?installBanner():''}
@@ -1518,12 +1524,19 @@ function fitBar(){ const tr=$('#app .day .track'), li=$('#app .day .list'); if(!
 function drawFeedRail(){ const li=$('#app .list'); if(!li||view.tab!=='today') return;
   li.querySelectorAll('.frail').forEach(e=>e.remove());
   const its=[...li.querySelectorAll('.item[data-fs]')].sort((a,b)=>a.dataset.fs-b.dataset.fs);
-  li.classList.toggle('rail',its.length>1); if(its.length<2) return;
-  const mid=e=>e.offsetTop+e.offsetHeight/2;
+  const mid=e=>e.offsetTop+e.offsetHeight/2, wk=li.dataset.rail==='wake'?' wake':'';
+  // 지금까지: 마지막 기록 카드 가운데 → 목록 끝(최신이 위면 맨 위, 아래면 맨 아래). 12시간 넘으면 기록이 빠졌을 수 있어 안 그림
+  const oa=li.dataset.open&&li.querySelector(`.item[data-ev="${li.dataset.open}"]`), og=Date.now()-(+li.dataset.since);
+  const opn=oa&&og>=0&&og<=FEED_GAP_MAX;
+  li.classList.toggle('rail',its.length>1||!!opn);
+  if(opn){ const up=view.order==='desc', y=mid(oa), r=document.createElement('div');
+    r.className='frail now'+wk+(up?' up':' down'); r.style.top=(up?0:y+3)+'px'; r.style.height=(up?y-3:li.offsetHeight-y-3)+'px'; r.setAttribute('aria-hidden','true');
+    r.innerHTML='<span>'+dur(og)+'</span>'; li.appendChild(r) }
+  if(its.length<2) return;
   for(let i=1;i<its.length;i++){ const a=its[i-1], b=its[i]; if(+b.dataset.fs!==+a.dataset.fs+1) continue;
     if(!b.dataset.fgap) continue;
     const g=+b.dataset.fgap, y1=Math.min(mid(a),mid(b)), y2=Math.max(mid(a),mid(b)), long=g>FEED_GAP_MAX, r=document.createElement('div');
-    r.className='frail'+(li.dataset.rail==='wake'?' wake':'')+(long?' long':''); r.style.top=(y1+3)+'px'; r.style.height=(y2-y1-6)+'px'; r.setAttribute('aria-hidden','true');
+    r.className='frail'+wk+(long?' long':''); r.style.top=(y1+3)+'px'; r.style.height=(y2-y1-6)+'px'; r.setAttribute('aria-hidden','true');
     if(!long) r.innerHTML='<span>'+dur(g)+'</span>';
     li.appendChild(r) } }
 addEventListener('resize',()=>{fitBar();drawFeedRail()});
