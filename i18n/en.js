@@ -854,4 +854,7 @@ BabyI18n.load("en",{"이유식":"Solids",
 "[확인 필요 · 위험신호 아님] 소변을 하루 #회 미만으로 적은 날이":"[To confirm · not a warning sign] Days with fewer than # pees logged:",
 "일 있음. 평소에도 이 정도로 적혀 있어 기록을 덜 한 것으로 보임. 실제 소변 횟수는 부모에게 물어봐 줘.":" days. It is usually logged this little, so it looks under-logged. Ask the parents for the real number of wet diapers.",
 "가끔만 적는 항목":"Items I log only now and then",
-"귀찮아서 다 적지 않는 항목을 눌러 두세요. AI가 그 횟수를 \"부족하다\"고 짚지 않아요.":"Tap the items you don't log every time. The AI won't call those counts \"too low\"."});
+"귀찮아서 다 적지 않는 항목을 눌러 두세요. AI가 그 횟수를 \"부족하다\"고 짚지 않아요.":"Tap the items you don't log every time. The AI won't call those counts \"too low\".",
+"🍼 수유텀":"🍼 Feed gap",
+"👀 깨시":"👀 Awake",
+"오른쪽 꺾쇠로 볼 간격":"Gap shown by the right bracket"});
