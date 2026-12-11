@@ -46,6 +46,7 @@ if (!use.dev) { const a = new Uint32Array(2); crypto.getRandomValues(a); use.dev
 let useTimer = null;
 // 베타 테스터 번호(설정에서 코드를 넣은 휴대폰만). 테스터는 가족 공유를 안 써도 하루 기록 개수를 보냄
 const testerNo = () => {
+  if (typeof navigator !== 'undefined' && /BabylogIOS/.test(navigator.userAgent || '')) return 0; // 아이폰 앱은 테스터 번호를 쓰지 않음
   try { const n = +localStorage.getItem('babylog-v1-tester'); return n >= 1 && n <= 99 ? n : 0; }
   catch (_) { return 0; }
 };
