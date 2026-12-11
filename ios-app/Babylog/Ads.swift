@@ -4,17 +4,15 @@ import GoogleMobileAds
 // 화면 맨 위 배너 광고 (AdMob). 갤럭시 앱 Ads.kt와 같은 규칙:
 // - 띄워도 되는 화면인지는 bridge.js(갤럭시와 같은 파일)가 adZone으로 알려 줌:
 //   "오늘"·"기록"·"내보내기" 탭의 맨 위에서만, 입력 창이 열려 있지 않을 때, 광고를 끄지 않았을 때
-//   (개발자 모드에서 끔·얼리버드 테스터 코드 = 웹앱 localStorage 'babylog-v1-ads' = '0')
+//   (아이폰 앱에는 광고를 끄는 코드·스위치가 없음. 웹앱 BabyApp.ads가 아이폰 앱에서는 늘 true)
 // - 밤(21시~7시)에는 끔 (bridge.js가 1분마다 다시 물어봐서 밤이 되면 내려감)
 // - 건강 기록으로 맞춤 광고하지 않게 비맞춤(npa=1)으로만 요청. 그래서 추적 허용 팝업(ATT)도 띄우지 않음
 // - 광고 내용 등급은 전체 이용가(G)까지만
 enum Ads {
-    // App Store에서 받은 앱에서만 실제 광고. TestFlight(애플 심사 포함)에서는 구글 테스트 배너(눌러도 문제없음).
-    // 그래서 빌드 하나로 TestFlight 확인 → 그대로 심사 제출이 됨. 갤럭시는 Ads.kt의 USE_REAL 스위치(Play 정식 출시 전이라 아직 false)
-    static let useReal: Bool = Bundle.main.appStoreReceiptURL?.lastPathComponent != "sandboxReceipt"
-    private static let testUnit = "ca-app-pub-3940256099942544/2934735716" // 구글 공식 아이폰 테스트 배너
-    private static let realUnit = "ca-app-pub-7474055336195838/1068578544" // AdMob: BabyNote(iOS) home_banner
-    static var unit: String { useReal ? realUnit : testUnit }
+    // 광고 단위는 하나뿐. 어디서 설치했든(TestFlight·심사·App Store) 앱은 똑같이 움직임.
+    // 설치 경로(영수증 이름 등)를 보고 동작을 바꾸는 코드는 넣지 말 것: 애플 심사 5.6(심사 중 숨긴 기능)으로 거절됨 (12/11).
+    // 내 휴대폰에서 시험할 때는 광고를 누르지 않기 (코드로 구분하지 않음)
+    static let unit = "ca-app-pub-7474055336195838/1068578544" // AdMob: BabyNote(iOS) home_banner
     private static var started = false
 
     static func night() -> Bool {

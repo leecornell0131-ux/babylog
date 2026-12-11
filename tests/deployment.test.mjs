@@ -24,3 +24,17 @@ test('record dock buttons are wired outside any line comment', async () => {
     assert.ok(!before.includes('//'), `${id} 버튼 연결이 주석 안에 있음`);
   }
 });
+// 애플 심사 5.6(심사 중 숨긴 기능) 재발 방지 (12/11): 아이폰 앱은 설치 경로·심사 환경을 보고 동작을 바꾸지 않고,
+// 아이폰 앱 안에서는 코드나 링크로 광고를 끌 수 없음
+test('iOS app has no install-source switch and no ad-off path', async () => {
+  const { readdir } = await import('node:fs/promises');
+  for (const dir of ['ios-app/Babylog', 'ios-app/Shared', 'ios-app/BabylogWidget', 'ios-app/BabylogWatch', 'ios-app/BabylogWatchWidget']) {
+    for (const f of (await readdir(new URL('../' + dir, import.meta.url))).filter(f => f.endsWith('.swift'))) {
+      const s = await read(dir + '/' + f);
+      assert.doesNotMatch(s, /sandboxReceipt|appStoreReceiptURL|embedded\.mobileprovision/, f);
+    }
+  }
+  const page = await read('index.html');
+  assert.match(page, /get ads\(\)\{ return inIOSApp\|\|pref\('ads'\)!=='0' \}/);
+  assert.match(page, /if\(tq&&!inIOSApp\)/);
+});
