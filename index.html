@@ -76,6 +76,9 @@ header h1{margin:0;font-size:20px;font-weight:700;text-wrap:balance}
 .iconbtn{width:44px;height:44px;border-radius:22px;border:0;background:var(--card);display:flex;align-items:center;justify-content:center}
 .iconbtn svg{stroke:var(--fg)}
 .syncIcon{position:relative;flex:none}
+#pullSync{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) - 40px);z-index:60;width:40px;height:40px;margin-left:-20px;border-radius:50%;background:var(--card);color:var(--fg);box-shadow:0 2px 10px rgba(0,0,0,.18);display:grid;place-items:center;pointer-events:none;transform:translateY(var(--py,0)) rotate(var(--pr,0));transition:opacity .2s}
+#pullSync svg{stroke:currentColor}#pullSync.ready{color:var(--accent,#4a5bd6)}#pullSync.back{transition:opacity .2s,transform .2s}
+#pullSync.spin svg{animation:pullSpin .8s linear infinite}@keyframes pullSpin{to{transform:rotate(360deg)}}
 .syncIcon[data-review]::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--warn);position:absolute;top:5px;right:5px}
 .todayHeader>div:last-child{flex-shrink:0}
 .todayHeader h1{font-size:clamp(17px,5vw,22px)}
@@ -298,7 +301,7 @@ body.nodock .dock{display:none}
 
 <script>
 (function(){
-const VERSION='0.3.80';
+const VERSION='0.3.81';
 const MIN=60000, H=60*MIN, DAY=24*H, GAP_MIN=4*H, MONTH_D=30.4375;
 const KEY='babylog-v1';
 const $=s=>document.querySelector(s);
@@ -860,6 +863,13 @@ function feverCard(){
   const t=lastOf(x=>x.type==='etc'&&x.sub==='temp'&&x.val); if(!t||Date.now()-t.start>12*H||t.val<38) return '';
   const days=ageDays(Date.now()), young=days!==null&&days<91;
   return `<div class="alertline urgent"><b>${hm(t.start)} 체온 ${t.val}℃</b><br><span class="small">${young?'생후 3개월 미만 아기의 38℃ 이상 발열은 바로 진료가 필요한 신호예요. 소아과나 응급실에 연락하세요.':'열이 계속되거나 처지면 소아과 진료를 받으세요.'} 참고 정보이며 진단이 아니에요.</span></div>`;
+}
+// 동기화(↻) 버튼과 화면 당겨 내리기가 같이 씀
+async function familySyncNow(){
+  const sy=window.BabySync; if(!sy||sy.status().refreshing) return;
+  const synced=await sy.syncNow();
+  if(synced&&sy.status().conflicts) openFamilyConflicts(sy);
+  else toast(synced?'동기화했어요':sy.status().error||'동기화할 수 없어요');
 }
 function familySyncButton(st, iconOnly = false){
   if(!st?.fid||S.sample) return '';
@@ -1979,6 +1989,25 @@ document.addEventListener('click',e=>{ const q=e.target.closest('[data-popfor]')
     setTimeout(()=>{ go(dir); render(); setX(-dir*w*.6,false); void app.offsetWidth; setX(0,true); setTimeout(end,260) },190) };
   app.addEventListener('touchend',release,{passive:true}); app.addEventListener('touchcancel',release,{passive:true});
 })();
+// 오늘·기록 탭 맨 위에서 아래로 끌어내리면 가족 동기화 (↻ 버튼과 같음). 가족 공유를 쓸 때만
+(()=>{ const app=$('#app'), GO=70, MAX=110; let sy0=0,sx0=0,dy=0,mode=0,ind=null; // mode 0=대기 1=판단 중 2=끌어내리는 중
+  const can=()=>{ const st=window.BabySync&&BabySync.status(); return (view.tab==='today'||view.tab==='week')&&st?.fid&&!S.sample&&!st.refreshing&&!$('#sheetRoot .sheetwrap') };
+  const show=d=>{ if(!ind){ ind=document.createElement('div'); ind.id='pullSync'; ind.innerHTML=ICON.sync; document.body.appendChild(ind) }
+    ind.classList.toggle('ready',d>=GO); ind.style.setProperty('--py',Math.min(d,MAX)+'px'); ind.style.setProperty('--pr',(d/GO*270)+'deg'); ind.style.opacity=Math.min(1,d/40) };
+  const hide=()=>{ if(!ind) return; const el=ind; ind=null; el.classList.add('back'); el.style.opacity=0; setTimeout(()=>el.remove(),250) };
+  app.addEventListener('touchstart',e=>{ mode=0; if(e.touches.length!==1||window.scrollY>0||!can()) return;
+    let el=e.target; for(;el&&el!==document.body;el=el.parentElement){ if(/INPUT|TEXTAREA|SELECT/.test(el.tagName)||el.dataset?.zc||el.scrollHeight>el.clientHeight+2&&/auto|scroll/.test(getComputedStyle(el).overflowY)) return }
+    const t=e.touches[0]; sy0=t.clientY; sx0=t.clientX; dy=0; mode=1 },{passive:true});
+  app.addEventListener('touchmove',e=>{ if(!mode) return; const t=e.touches[0], my=t.clientY-sy0, mx=t.clientX-sx0;
+    if(mode===1){ if(Math.abs(my)<8&&Math.abs(mx)<8) return; if(my>0&&my>Math.abs(mx)*1.2&&window.scrollY<=0) mode=2; else { mode=0; return } }
+    e.preventDefault(); dy=Math.max(0,my*.55); show(dy) },{passive:false});
+  const release=()=>{ if(mode!==2){ mode=0; return } mode=0;
+    if(dy<GO||!can()) return hide();
+    try{ navigator.vibrate&&navigator.vibrate(10) }catch(_){}
+    const el=ind; el.classList.add('spin'); el.style.setProperty('--py',GO+'px');
+    familySyncNow().finally(hide) };
+  app.addEventListener('touchend',release,{passive:true}); app.addEventListener('touchcancel',()=>{ mode=0; hide() },{passive:true});
+})();
 // 날짜 글자를 누르면 달력: 오늘 탭은 그날로, 기록 탭은 그날이 든 주로 이동
 $('#app').addEventListener('change',e=>{ const i=e.target.closest('[data-pick]'); if(!i||!i.value) return;
   const [y,m,dd]=i.value.split('-').map(Number), t=Math.min(dayStart(Date.now()),new Date(y,m-1,dd).getTime());
@@ -2107,11 +2136,7 @@ $('#app').addEventListener('click',async e=>{
     if(recovery){ await sy.join(c,true); return render() }
     if(await sy.join(c)&&!S.onboarded){ S.onboarded=true; S.sample=false; view.ob=0; view.tab='today'; view.joinCode=''; view.scrollLatest=true; save() }
     render() }
-  if(a==='famSync'&&sy&&!sy.status().refreshing){
-    const synced=await sy.syncNow();
-    if(synced&&sy.status().conflicts) openFamilyConflicts(sy);
-    else toast(synced?'동기화했어요':sy.status().error||'동기화할 수 없어요');
-  }
+  if(a==='famSync') await familySyncNow();
   if(a==='famShare'&&sy){ const c=sy.status().fid, txt='베이비노트 가족 초대코드: '+c;
     try{ if(navigator.share){ await navigator.share({text:txt}); return } }catch(_){return}
     try{ await navigator.clipboard.writeText(c); toast('초대코드를 복사했어요') }catch(_){ toast('코드를 길게 눌러 복사하세요') } }
