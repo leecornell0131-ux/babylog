@@ -26,12 +26,12 @@ a{color:var(--accent)}
 <main>
 <p class="muted"><a href="./">← 헬창노트 안내로 돌아가기</a> · <a href="#en">English</a></p>
 <h1>헬창노트 개인정보처리방침</h1>
-<p class="muted">시행일 2026년 12월 12일 (1.2 업데이트부터) · 이전 시행일 2026년 11월 13일 · 만든 곳 Amoolab</p>
+<p class="muted">시행일 2026년 12월 16일 (갤럭시·안드로이드 앱 추가) · 이전 시행일 2026년 12월 12일, 2026년 11월 13일 · 만든 곳 Amoolab</p>
 
 <div class="card">
 <p><b>한눈에 보기</b></p>
 <ul>
-<li>로그인 없이 모든 운동 기능을 쓸 수 있어요. 운동 기록과 프로필은 기본적으로 <b>이용자의 iPhone과 Apple Watch 안에</b> 저장돼요.</li>
+<li>로그인 없이 모든 운동 기능을 쓸 수 있어요. 운동 기록과 프로필은 기본적으로 <b>이용자의 폰(iPhone·갤럭시 등 안드로이드)과 워치(Apple Watch·갤럭시 워치) 안에</b> 저장돼요.</li>
 <li>이용자가 고른 경우에만 계정(Apple·Google·카카오 로그인)으로 운동 기록을 서버에 백업하거나, 워치 센서 기록을 기부할 수 있어요.</li>
 <li>건강 데이터와 운동 기록은 광고에 쓰지 않고, 광고 회사에 보내지 않아요.</li>
 <li>무료 앱이라 Google AdMob 광고가 나오고, "광고 없이 쓰기"를 사면 광고가 사라져요.</li>
@@ -41,8 +41,8 @@ a{color:var(--accent)}
 <h2>1. 처리하는 정보와 목적</h2>
 <div class="scroll"><table>
 <tr><th>언제</th><th>정보</th><th>목적</th><th>어디에</th></tr>
-<tr><td>항상</td><td>운동 기록(종목, 무게, 횟수, 세트, 휴식 시간), 프로필(키, 몸무게, 헬스장 기구 설정), 앱 설정</td><td>기록, 통계·근육 지도 표시</td><td>이용자의 iPhone과 Apple Watch</td></tr>
-<tr><td>Apple Watch로 운동할 때</td><td>동작 센서 값</td><td>세트 중 반복 횟수 세기</td><td>이용자의 기기 안</td></tr>
+<tr><td>항상</td><td>운동 기록(종목, 무게, 횟수, 세트, 휴식 시간), 프로필(키, 몸무게, 헬스장 기구 설정), 앱 설정</td><td>기록, 통계·근육 지도 표시</td><td>이용자의 폰과 워치</td></tr>
+<tr><td>Apple Watch·갤럭시 워치로 운동할 때</td><td>동작 센서 값</td><td>세트 중 반복 횟수 세기</td><td>이용자의 기기 안</td></tr>
 <tr><td>로그인한 경우 (선택)</td><td>계정 식별자, 로그인한 방법, 로그인 서비스가 알려 주는 이메일과 이름(별명)</td><td>계정 백업과 센서 기부를 이용자 계정에 연결, 삭제 요청 처리</td><td>Supabase 서버 (서울)</td></tr>
 <tr><td>계정 백업을 켠 경우 (선택)</td><td>헬창노트에서 기록한 근력·유산소 운동, 루틴, 즐겨찾기, 헬스장·종목 설정 (건강 앱에서 가져온 기록, 심박·체성분, 센서 원본은 제외)</td><td>폰을 바꾸거나 다시 설치할 때 기록 되찾기</td><td>Supabase 서버 (서울)</td></tr>
 <tr><td>워치 센서 기부에 동의한 경우 (선택)</td><td>세트별 워치 동작 센서 원본(회전, 중력 방향, 가속도), 그 세트에서 확인·수정한 횟수, 종목, 무게, 한쪽·양쪽 방식. 심박수와 건강 데이터는 모으지 않아요.</td><td>횟수 자동 세기 개선 연구</td><td>Supabase 서버 (서울), 계정과 분리된 무작위 번호로 저장(가명 처리)</td></tr>
@@ -58,6 +58,15 @@ a{color:var(--accent)}
 <li>권한은 언제든 건강 앱 › 공유 › 앱 › 헬창노트에서 바꿀 수 있어요.</li>
 </ul>
 
+<h2>2-1. 갤럭시(안드로이드)와 Health Connect</h2>
+<ul>
+<li>안드로이드 앱은 이용자가 허락한 경우에만 Health Connect에서 몸무게, 체지방률, 제지방량, 키, 운동(유산소) 기록, 이동 거리, 오른 층수, 심박수, 활동 열량을 읽고, 앱으로 마친 운동과 심박수를 Health Connect에 써요.</li>
+<li>이 정보는 기기 안에서 기록·통계 화면을 보여 주는 데만 써요. 광고, 마케팅, 데이터 판매에 쓰지 않고, 다른 곳에 제공하지 않으며, 계정 백업에도 넣지 않아요.</li>
+<li>권한은 언제든 휴대전화 설정 › Health Connect(또는 설정 › 보안 및 개인정보 보호 › Health Connect)에서 끌 수 있어요.</li>
+<li>갤럭시 워치 앱은 운동 중 손목 움직임과 심박수를 측정해 이용자의 휴대전화로만 보내요.</li>
+<li>Health Connect에서 받은 정보의 사용은 <a href="https://support.google.com/googleplay/android-developer/answer/12991134">Health Connect 권한 정책</a>(제한적 사용 요건 포함)을 따라요.</li>
+</ul>
+
 <h2>3. 워치 센서 기부 (선택)</h2>
 <ul>
 <li>앱 안의 별도 동의 화면에서 동의한 경우에만 모아요. 동의하지 않아도 모든 기능을 그대로 쓸 수 있어요.</li>
@@ -70,9 +79,9 @@ a{color:var(--accent)}
 <h2>3-1. 광고 (Google AdMob)</h2>
 <ul>
 <li>기록, 요약, 근육 지도 화면과 세트 사이 휴식 화면에 광고가 나와요. 워치와 세트 중에는 광고가 없어요.</li>
-<li>광고 식별자 사용은 처음 광고가 나오기 전에 묻는 "앱 추적 허용" 창에서 골라요. 언제든 iPhone 설정 › 개인정보 보호 및 보안 › 추적에서 바꿀 수 있어요. 유럽 등 법이 요구하는 지역에서는 동의 창이 먼저 나와요.</li>
+<li>광고 식별자 사용은 처음 광고가 나오기 전에 묻는 "앱 추적 허용" 창에서 골라요. 언제든 iPhone 설정 › 개인정보 보호 및 보안 › 추적에서 바꿀 수 있어요. 안드로이드에서는 광고 ID를 쓰고, 설정 › 개인정보 보호(또는 Google) › 광고에서 재설정하거나 삭제할 수 있어요. 유럽 등 법이 요구하는 지역에서는 동의 창이 먼저 나와요.</li>
 <li>운동 기록, 건강 데이터, 센서 값은 광고 요청에 넣지 않아요.</li>
-<li>"광고 없이 쓰기"를 사면 광고가 나오지 않고 광고 SDK도 시작하지 않아요. 결제는 Apple이 처리하고 개발자는 결제 정보를 받지 않아요.</li>
+<li>"광고 없이 쓰기"를 사면 광고가 나오지 않고 광고 SDK도 시작하지 않아요. 결제는 Apple(아이폰) 또는 Google Play(안드로이드)가 처리하고 개발자는 결제 정보를 받지 않아요.</li>
 <li>Google이 정보를 다루는 방법은 <a href="https://policies.google.com/privacy">Google 개인정보처리방침</a>과 <a href="https://policies.google.com/technologies/ads">광고 정책</a>을 따라요.</li>
 </ul>
 
@@ -92,7 +101,7 @@ a{color:var(--accent)}
 <h2>6. 보관 기간과 지우는 방법</h2>
 <ul>
 <li>기기 안의 기록은 이용자가 지울 때까지 보관하고, 앱을 지우면 함께 지워져요.</li>
-<li>건강 앱에 저장된 운동은 건강 앱에서 지울 수 있어요.</li>
+<li>건강 앱(아이폰)이나 Health Connect(안드로이드)에 저장된 운동은 그 앱에서 지울 수 있어요.</li>
 <li>서버의 계정 백업은 설정 › 백업과 복원에서, 기부한 센서 기록은 설정 › 워치 센서 기부에서 언제든 지울 수 있어요. 계정을 삭제하면 계정, 백업, 기부한 센서 기록이 함께 지워져요. 받은 감사 선물 스킨은 그대로예요.</li>
 </ul>
 
@@ -112,13 +121,14 @@ a{color:var(--accent)}
 
 <h2 id="en" lang="en">GymRat Note Privacy Policy (English)</h2>
 <div class="card" lang="en">
-<p class="muted">Effective December 12, 2026 (from version 1.2) · previous version November 13, 2026 · by Amoolab</p>
-<p><b>Accounts are optional.</b> Every workout feature works without signing in. Workout logs (exercise, weight, reps, sets, rest) and your profile (height, weight, gym equipment settings) stay on your iPhone and Apple Watch unless you choose otherwise.</p>
+<p class="muted">Effective December 16, 2026 (Galaxy / Android app added) · previous versions December 12 and November 13, 2026 · by Amoolab</p>
+<p><b>Accounts are optional.</b> Every workout feature works without signing in. Workout logs (exercise, weight, reps, sets, rest) and your profile (height, weight, gym equipment settings) stay on your phone and watch (iPhone, Apple Watch, Android phone, Galaxy Watch) unless you choose otherwise.</p>
 <p><b>Optional account backup.</b> If you sign in with Apple, Google or Kakao and turn on account backup, your account identifier, sign-in method, the email and name (nickname) the sign-in service shares, and the workouts, routines, favorites and gym/exercise settings recorded in the app are stored on our Supabase server in Seoul, Korea. Health app records, heart rate, body composition and raw sensor data are not backed up. Delete the backup or your account any time in Settings › Backup.</p>
 <p><b>Optional watch sensor donation.</b> Only if you agree on its own consent screen, the raw Apple Watch motion data of each set (rotation, gravity direction, acceleration) and the rep count, exercise, weight and side mode you confirmed are sent, mostly over Wi-Fi, to improve rep counting. No heart rate or Health data. Files are stored on the same server under a random ID kept separate from your account (pseudonymized). Donors get app skins as a thank-you gift and keep them if they withdraw. Stop and delete donated data any time in Settings › Watch sensor donation; deleting your account deletes it too.</p>
 <p><b>Health data (HealthKit).</b> With your permission, the app reads heart rate and active energy during a workout, body measurements (height, weight, body fat and similar) and cardio workouts from Health, and saves finished workouts to Health. Health data is never used for advertising or marketing, never sold, never shared with third parties and never sent off the device. Change permissions any time in Health › Sharing › Apps.</p>
-<p><b>Ads (Google AdMob).</b> The app is free and shows AdMob ads on the history, summary, muscle map and rest screens (never on the watch or during a set). Google may collect device identifiers (the advertising identifier only if you allow tracking), approximate location from IP, ad views and clicks, and diagnostics to serve and measure ads, under the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>; this data may be processed outside your country. You choose tracking in the "Allow app to track" prompt and can change it in Settings › Privacy &amp; Security › Tracking; where the law requires, a consent form appears first. Workout, health and sensor data are never put into ad requests. Buying "Remove Ads" turns ads and the ad SDK off; payment is handled by Apple. No analytics tools are used. Photos you pick or take for the workout photo card stay on your device and are not uploaded.</p>
-<p><b>Backup and export</b> files are created only when you export them, and you choose where they go. <b>Deletion:</b> deleting the app deletes its data; workouts saved to Health can be deleted in Health. <b>Children:</b> the app is not directed to children under 14 and does not knowingly collect their information. <b>Changes</b> will be posted here with a new effective date.</p>
+<p><b>Galaxy (Android) and Health Connect.</b> With your permission, the Android app reads weight, body fat, lean body mass, height, exercise (cardio) sessions, distance, floors climbed, heart rate and active calories from Health Connect, and writes the workouts you finish in the app and their heart rate to Health Connect. This data is used only on your device to show your records and statistics. It is never used for advertising or marketing, never sold, never shared with third parties and never included in account backup. Turn permissions off any time in your phone's Settings › Health Connect. The Galaxy Watch app measures wrist motion and heart rate during a workout and sends them only to your phone. Use of information received from Health Connect follows the <a href="https://support.google.com/googleplay/android-developer/answer/12991134">Health Connect Permissions policy</a>, including the Limited Use requirements.</p>
+<p><b>Ads (Google AdMob).</b> The app is free and shows AdMob ads on the history, summary, muscle map and rest screens (never on the watch or during a set). Google may collect device identifiers (the advertising identifier only if you allow tracking), approximate location from IP, ad views and clicks, and diagnostics to serve and measure ads, under the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>; this data may be processed outside your country. On iPhone you choose tracking in the "Allow app to track" prompt and can change it in Settings › Privacy &amp; Security › Tracking; on Android the advertising ID is used and you can reset or delete it in Settings › Privacy (or Google) › Ads; where the law requires, a consent form appears first. Workout, health and sensor data are never put into ad requests. Buying "Remove Ads" turns ads and the ad SDK off; payment is handled by Apple or Google Play. No analytics tools are used. Photos you pick or take for the workout photo card stay on your device and are not uploaded.</p>
+<p><b>Backup and export</b> files are created only when you export them, and you choose where they go. <b>Deletion:</b> deleting the app deletes its data; workouts saved to Health or Health Connect can be deleted there. <b>Children:</b> the app is not directed to children under 14 and does not knowingly collect their information. <b>Changes</b> will be posted here with a new effective date.</p>
 <p><b>Contact:</b> <a href="mailto:leecornell0131@gmail.com">leecornell0131@gmail.com</a></p>
 </div>
 </main>
