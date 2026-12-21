@@ -134,7 +134,7 @@ struct BabyShortcuts: AppShortcutsProvider {
 // 음성으로 들어온 동작을 웹앱에 넣고, bridge.js가 돌려준 문구를 소리로 읽을 말로 바꿈
 @MainActor
 enum VoiceRunner {
-    static var web: WebViewController? { (UIApplication.shared.delegate as? AppDelegate)?.window?.rootViewController as? WebViewController }
+    static var web: WebViewController? { AppDelegate.current?.webController }
 
     // Siri가 같은 명령을 짧은 사이에 두 번 실행하는 경우가 있어(앱을 여는 명령), 5초 안의 같은 명령은 한 번만 기록하고 같은 답을 돌려줌
     private static var recent: [String: (at: Date, task: Task<String, Never>)] = [:]

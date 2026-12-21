@@ -38,3 +38,18 @@ test('iOS app has no install-source switch and no ad-off path', async () => {
   assert.match(page, /get ads\(\)\{ return inIOSApp\|\|pref\('ads'\)!=='0' \}/);
   assert.match(page, /if\(tq&&!inIOSApp\)/);
 });
+// 애플 심사 2.1(a)(켜자마자 꺼짐) 재발 방지 (12/21): iOS 27부터는 화면을 SceneDelegate(UIScene 방식)로 만들지 않으면
+// 최신 Xcode로 만든 앱이 켜지자마자 꺼짐. 1.1(빌드 18)이 이걸로 거절됨
+test('iOS app adopts the UIScene life cycle', async () => {
+  const plist = await read('ios-app/Babylog/Info.plist');
+  assert.match(plist, /<key>UIApplicationSceneManifest<\/key>/);
+  assert.match(plist, /<key>UISceneDelegateClassName<\/key>\s*<string>\$\(PRODUCT_MODULE_NAME\)\.SceneDelegate<\/string>/);
+  const scene = await read('ios-app/Babylog/SceneDelegate.swift');
+  assert.match(scene, /class SceneDelegate: UIResponder, UIWindowSceneDelegate/);
+  assert.match(scene, /UIWindow\(windowScene:/);
+  const app = await read('ios-app/Babylog/AppDelegate.swift');
+  assert.doesNotMatch(app, /UIWindow\(|UIScreen\.main/);
+  assert.match(app, /configurationForConnecting/);
+  const ci = await read('codemagic.yaml');
+  assert.ok(ci.indexOf('최신 iOS에서 켜지는지 시험') < ci.indexOf('앱 파일(ipa) 만들기'));
+});
