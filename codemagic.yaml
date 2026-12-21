@@ -6,7 +6,7 @@
 workflows:
   ios-testflight:
     name: 아이폰 TestFlight
-    max_build_duration: 30
+    max_build_duration: 45
     instance_type: mac_mini_m2
     triggering:
       events:
@@ -34,6 +34,43 @@ workflows:
         script: |
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           cd ios-app && xcodegen generate
+      # 애플 심사 2.1(a)(켜자마자 꺼짐, 12/21) 재발 방지: 가장 새 iOS 시뮬레이터에서 앱을 켜 보고 15초 안에 꺼지면 빌드를 멈춤.
+      # 시뮬레이터를 못 쓰는 등 시험 자체를 못 한 경우는 경고만 남기고 넘어감 (로그에 "켜짐 시험" 줄로 결과가 남음)
+      - name: 최신 iOS에서 켜지는지 시험
+        script: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys,re
+          d=json.load(sys.stdin)["devices"]
+          best=None
+          for rt,devs in d.items():
+              m=re.search(r"iOS-(\d+)-(\d+)",rt)
+              if not m: continue
+              v=(int(m.group(1)),int(m.group(2)))
+              for x in devs:
+                  if x["name"].startswith("iPhone") and (best is None or v>best[0]): best=(v,x["udid"],x["name"],rt)
+          print(best[1] if best else "")
+          if best: sys.stderr.write("켜짐 시험 기기: %s (%s)\n" % (best[2],best[3]))
+          ')
+          if [ -z "$UDID" ]; then echo "켜짐 시험: 건너뜀 (아이폰 시뮬레이터 없음)"; exit 0; fi
+          if ! xcodebuild -project ios-app/Babylog.xcodeproj -scheme Babylog -configuration Debug -destination "id=$UDID" -derivedDataPath /tmp/simbuild CODE_SIGNING_ALLOWED=NO build > /tmp/simbuild.log 2>&1; then
+            tail -40 /tmp/simbuild.log; echo "켜짐 시험: 건너뜀 (시뮬레이터용 빌드 실패)"; exit 0
+          fi
+          APP=/tmp/simbuild/Build/Products/Debug-iphonesimulator/Babylog.app
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b || true
+          if ! xcrun simctl install "$UDID" "$APP"; then echo "켜짐 시험: 건너뜀 (설치 실패)"; exit 0; fi
+          OUT=$(xcrun simctl launch "$UDID" kr.babylog.app) || { echo "켜짐 시험: 실패 (앱을 켜지 못함)"; exit 1; }
+          PID=$(echo "$OUT" | awk '{print $NF}')
+          sleep 15
+          if kill -0 "$PID" 2>/dev/null; then
+            echo "켜짐 시험: 통과 (15초 뒤에도 켜져 있음, pid $PID)"
+          else
+            ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -5
+            F=$(ls -t ~/Library/Logs/DiagnosticReports/Babylog* 2>/dev/null | head -1)
+            [ -n "$F" ] && head -80 "$F"
+            echo "켜짐 시험: 실패 (켜자마자 꺼짐)"; exit 1
+          fi
+          xcrun simctl shutdown "$UDID" || true
       - name: 위젯·애플워치 서명 준비
         script: |
           set -e
