@@ -22,6 +22,8 @@ class ActionActivity : Activity() {
             "sleep_start" to "잠듦", "stop_sleep" to "깼어요", "feed_start" to "수유 시작",
             "stop_feed" to "수유 끝", "feed_ml" to "수유", "pee" to "소변", "poo" to "대변",
         )
+        // 위젯에서 누르면 앱을 열기 전에 먼저 저장해 두는 동작 (두 번 들어가도 bridge.js가 같은 기록을 걸러 냄)
+        val SAVE_FIRST = setOf("stop_sleep", "sleep_start", "stop_feed", "pee", "poo")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,6 +51,14 @@ class ActionActivity : Activity() {
             }
             if (no != null) Speak.say(this, no)
             else if (!StopReceiver.record(this, a, at, SAID[a] ?: "")) Speak.say(this, (SAID[a] ?: "") + " 저장했어요. 앱을 열면 기록돼요")
+        } else if (a != null && voice == null && a in SAVE_FIRST) {
+            // 위젯 깼어요·잠듦·기저귀·수유 끝: 앱 화면을 띄우기 전에 누른 시각으로 먼저 저장 (12/26).
+            // 예전엔 앱 화면이 안 뜨면(잠금 해제 안 함·1분 넘게 걸림 등) 누른 기록이 통째로 사라졌음.
+            // 저장분은 앱이 떠 있으면 바로, 아니면 앱이 열릴 때 넣음(MainActivity.flushStops). 같은 기록 두 번은 bridge.js가 걸러 냄
+            val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+            StopReceiver.record(this, a, at, SAID[a] ?: "", notify = locked)
+            // 화면은 예전처럼 엶 (잠겨 있으면 잠금 해제 뒤 열림). 기록 동작은 안 붙여서 두 번 들어가지 않음
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } else if (a != null) {
             startActivity(
                 Intent(this, MainActivity::class.java)
